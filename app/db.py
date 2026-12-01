@@ -45,7 +45,32 @@ CREATE TABLE IF NOT EXISTS calls (
     recording_url  TEXT,
     updated_at     TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- someone the front desk must call back: made from a call, or added by hand
+CREATE TABLE IF NOT EXISTS followups (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    call_id     TEXT UNIQUE,             -- one per call; empty when added by hand
+    name        TEXT NOT NULL DEFAULT '',
+    phone       TEXT NOT NULL DEFAULT '',
+    note        TEXT NOT NULL DEFAULT '',
+    status      TEXT NOT NULL DEFAULT 'open',   -- open | done
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    done_at     TEXT
+);
 """
+
+# columns added after the first version: (table, column, definition)
+ADDED = [
+    ("appointments", "reminder_status", "TEXT NOT NULL DEFAULT ''"),  # '' | sent | confirmed
+    ("appointments", "reminder_at", "TEXT"),
+    ("calls", "caller_phone", "TEXT"),
+]
+
+
+def _add_columns(con) -> None:
+    for table, column, definition in ADDED:
+        if column not in {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}:
+            con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
 
 @contextmanager
@@ -56,6 +81,7 @@ def connect():
     con.row_factory = sqlite3.Row
     try:
         con.executescript(SCHEMA)
+        _add_columns(con)
         yield con
         con.commit()
     finally:

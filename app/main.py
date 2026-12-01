@@ -5,24 +5,24 @@ results the platform sends after it, and the clinic's dashboard.
 """
 
 import json
-import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
-from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 
 from . import booking
 from .agent_spec import LEAD_CHOICES
+from .auth import staff
 from .config import settings
 from .db import connect
 from .retell import verified
+from .staff import router as staff_pages
 
 WEB = Path(__file__).parent / "web"
 app = FastAPI(title="Clinic voice receptionist", docs_url=None, redoc_url=None, openapi_url=None)
-basic = HTTPBasic(realm="Clinic dashboard")
+app.include_router(staff_pages)
 
 
 # ------------------------------------------------------------------ helpers
@@ -36,13 +36,6 @@ async def from_platform(request: Request) -> dict:
         return json.loads(raw or "{}")
     except json.JSONDecodeError as exc:
         raise HTTPException(status_code=400, detail="Bad JSON") from exc
-
-
-def staff(creds: HTTPBasicCredentials = Depends(basic)) -> None:
-    password = settings().dashboard_password
-    ok = bool(password) and creds.username == "clinic" and secrets.compare_digest(creds.password.encode(), password.encode())
-    if not ok:
-        raise HTTPException(status_code=401, detail="Wrong password", headers={"WWW-Authenticate": 'Basic realm="Clinic dashboard"'})
 
 
 def _iso(ms) -> str | None:
@@ -141,6 +134,7 @@ async def webhook(request: Request) -> Response:
             "call_reason": mine.get("call_reason") or None,
             "booked": int(bool(mine.get("appointment_booked"))) if "appointment_booked" in mine else None,
             "follow_up_note": mine.get("follow_up_note") or None,
+            "caller_phone": str(mine.get("caller_phone") or "") or None,
         }
     fields = {k: v for k, v in fields.items() if v is not None}  # a later event never wipes what an earlier one stored
     with connect() as con:
@@ -148,27 +142,15 @@ async def webhook(request: Request) -> Response:
         if fields:
             sets = ", ".join(f"{k} = ?" for k in fields)
             con.execute(f"UPDATE calls SET {sets}, updated_at = datetime('now') WHERE call_id = ?", (*fields.values(), call_id))
+        # a caller the team must call back goes on the Follow-ups page, once per call
+        if event == "call_analyzed" and (fields.get("lead_status") == "follow_up" or fields.get("follow_up_note")):
+            visit = con.execute("SELECT phone FROM appointments WHERE call_id = ? ORDER BY id DESC LIMIT 1", (call_id,)).fetchone()
+            con.execute(
+                "INSERT OR IGNORE INTO followups (call_id, name, phone, note) VALUES (?,?,?,?)",
+                (call_id, fields.get("caller_name") or "Caller", fields.get("caller_phone") or call.get("from_number") or (visit["phone"] if visit else ""),
+                 fields.get("follow_up_note") or fields.get("summary") or "Call this person back."),
+            )
     return Response(status_code=204)
-
-
-# ------------------------------------------------------------------ the dashboard's data
-
-@app.get("/api/dashboard", dependencies=[Depends(staff)])
-def dashboard_data() -> dict:
-    today = booking.now().date().isoformat()
-    with connect() as con:
-        calls = [dict(r) for r in con.execute("SELECT * FROM calls ORDER BY COALESCE(started_at, updated_at) DESC LIMIT 100")]
-        visits = [dict(r) for r in con.execute("SELECT * FROM appointments WHERE status = 'booked' AND day >= ? ORDER BY day, time LIMIT 200", (today,))]
-    for v in visits:
-        v["day_said"] = booking.day_said(booking.parse_day(v["day"]))
-        v["time_said"] = booking.said(booking.parse_time(v["time"]))
-    count = lambda status: sum(1 for c in calls if c["lead_status"] == status)  # noqa: E731
-    return {
-        "clinic": settings().clinic_name,
-        "stats": {"calls": len(calls), "booked": sum(1 for c in calls if c["booked"]), "hot": count("hot"), "follow_up": count("follow_up"), "cold": count("cold")},
-        "calls": calls,
-        "appointments": visits,
-    }
 
 
 app.mount("/static", StaticFiles(directory=WEB / "assets"), name="static")

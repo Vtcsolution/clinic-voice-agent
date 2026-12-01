@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 KEY = "key_test_only"
+STAFF = ("clinic", "open-sesame")
 
 
 @pytest.fixture()
@@ -119,17 +120,29 @@ def test_a_finished_call_shows_on_the_dashboard_with_its_lead_mark(client):
         "lead_status": "hot", "caller_name": "Dana Reyes", "call_reason": "cleaning", "appointment_booked": True, "follow_up_note": "Confirm insurance."}}}
     signed(client, "/webhooks/retell", {"event": "call_analyzed", "call": call})
 
-    assert client.get("/api/dashboard").status_code == 401
-    assert client.get("/api/dashboard", auth=("clinic", "wrong")).status_code == 401
-    data = client.get("/api/dashboard", auth=("clinic", "open-sesame")).json()
-    assert data["stats"] == {"calls": 1, "booked": 1, "hot": 1, "follow_up": 0, "cold": 0}
+    for page in ("overview", "calls", "calendar", "followups", "reminders", "settings"):
+        assert client.get(f"/api/{page}").status_code == 401, page
+        assert client.get(f"/api/{page}", auth=("clinic", "wrong")).status_code == 401, page
+        assert client.get(f"/api/{page}", auth=STAFF).status_code == 200, page
+    data = client.get("/api/calls", auth=STAFF).json()
+    assert data["counts"] == {"all": 1, "hot": 1, "follow_up": 0, "cold": 0}
     row = data["calls"][0]
     assert row["lead_status"] == "hot" and row["duration_sec"] == 95 and row["summary"] == "Booked a cleaning." and row["transcript"].startswith("Agent")
+    assert client.get("/api/calls?lead=cold", auth=STAFF).json()["calls"] == []
+    # she left a next step, so the caller is on the Follow-ups page, once, however often the platform repeats itself
+    signed(client, "/webhooks/retell", {"event": "call_analyzed", "call": call})
+    todo = client.get("/api/followups", auth=STAFF).json()["open"]
+    assert len(todo) == 1 and todo[0]["name"] == "Dana Reyes" and todo[0]["note"] == "Confirm insurance."
+    assert client.post(f"/api/followups/{todo[0]['id']}/done", auth=STAFF).status_code == 200
+    after = client.get("/api/followups", auth=STAFF).json()
+    assert after["open"] == [] and len(after["done"]) == 1
+    assert client.get("/api/overview", auth=STAFF).json()["stats"]["followups_open"] == 0
 
 
 def test_the_dashboard_is_closed_when_no_password_is_set(client, monkeypatch):
     monkeypatch.setenv("DASHBOARD_PASSWORD", "")
-    assert client.get("/api/dashboard", auth=("clinic", "")).status_code == 401
+    assert client.get("/api/overview", auth=("clinic", "")).status_code == 401
+    assert client.get("/dashboard", auth=("clinic", "")).status_code == 401
 
 
 def test_the_page_gets_only_browser_safe_settings(client):
@@ -157,3 +170,62 @@ def test_what_is_sent_to_the_platform_is_complete(client):
     assert {d["name"] for d in agent["post_call_analysis_data"]} >= {"lead_status", "follow_up_note"}
     voices = [{"voice_id": "a", "gender": "male", "accent": "American", "provider": "retell"}, {"voice_id": "b", "gender": "female", "accent": "American", "provider": "elevenlabs"}]
     assert pick_voice(voices) == "b"
+
+
+def test_the_front_desk_books_and_cancels_on_the_calendar(client):
+    day = open_day(2)
+    made = client.post("/api/appointments", auth=STAFF, json={"patient_name": "Lee Park", "phone": "5550100177", "day": day.isoformat(), "time": "10:30", "reason": "filling"})
+    assert made.status_code == 200
+    # the same time again is refused in words the desk can read
+    again = client.post("/api/appointments", auth=STAFF, json={"patient_name": "Kim Roe", "phone": "5550100178", "day": day.isoformat(), "time": "10:30"})
+    assert again.status_code == 409 and "not open" in again.json()["detail"]
+
+    week = client.get(f"/api/calendar?start={day.isoformat()}", auth=STAFF).json()
+    assert len(week["days"]) == 6 and week["days"][0]["name"] == "Mon" and week["visits"] == 1
+    column = next(d for d in week["days"] if d["day"] == day.isoformat())
+    slot = next(x for x in column["slots"] if x["time"] == "10:30")
+    assert slot["state"] == "booked" and slot["visit"]["patient_name"] == "Lee Park"
+    assert len(column["slots"]) == len(week["times"])
+    # the caller on the phone sees the same calendar: that time is gone for the agent too
+    assert not tool(client, "book_appointment", patient_name="Sam Lee", phone="5550100143", day=day.isoformat(), time="10:30")["ok"]
+
+    assert client.post(f"/api/appointments/{slot['visit']['id']}/cancel", auth=STAFF).status_code == 200
+    assert client.post(f"/api/appointments/{slot['visit']['id']}/cancel", auth=STAFF).status_code == 404
+    column = next(d for d in client.get(f"/api/calendar?start={day.isoformat()}", auth=STAFF).json()["days"] if d["day"] == day.isoformat())
+    assert next(x for x in column["slots"] if x["time"] == "10:30")["state"] == "open"
+
+
+def test_a_visit_tomorrow_needs_a_reminder_and_a_later_one_waits(client):
+    from app import booking
+    from app.staff import reminder_state
+
+    soon, later = open_day(1), open_day(6)
+    early = booking.said(booking._all_slots(soon)[0])  # tomorrow's first slot: always inside the next 24 hours of clinic days
+    client.post("/api/appointments", auth=STAFF, json={"patient_name": "Dana Reyes", "phone": "5550100142", "day": later.isoformat(), "time": "10:00"})
+    data = client.get("/api/reminders", auth=STAFF).json()
+    assert data["auto"] is False and len(data["scheduled"]) == 1 and data["due"] == []
+    visit = data["scheduled"][0]
+    assert "Hi Dana" in visit["message"] and "Maple Dental" in visit["message"]
+
+    # the rule itself, with a fixed clock: due inside the last 24 hours, not before
+    from datetime import datetime, timedelta as td
+    row = {"day": later.isoformat(), "time": "10:00", "reminder_status": ""}
+    at = datetime.combine(later, booking.parse_time("10:00"))
+    assert reminder_state(row, at - td(hours=25)) == "scheduled" and reminder_state(row, at - td(hours=23)) == "due"
+    assert reminder_state(row | {"reminder_status": "confirmed"}, at - td(hours=1)) == "confirmed"
+
+    assert client.post(f"/api/reminders/{visit['id']}/sent", auth=STAFF).status_code == 200
+    assert client.get("/api/reminders", auth=STAFF).json()["done"][0]["state"] == "sent"
+    client.post(f"/api/reminders/{visit['id']}/confirmed", auth=STAFF)
+    assert client.get("/api/reminders", auth=STAFF).json()["done"][0]["state"] == "confirmed"
+    client.post(f"/api/reminders/{visit['id']}/reset", auth=STAFF)
+    assert len(client.get("/api/reminders", auth=STAFF).json()["scheduled"]) == 1
+    assert early  # (kept so a clinic with no slots tomorrow fails loudly here, not in the booking test)
+
+
+def test_a_follow_up_can_be_added_by_hand(client):
+    assert client.post("/api/followups", auth=STAFF, json={"name": " ", "note": "x"}).status_code == 422
+    assert client.post("/api/followups", auth=STAFF, json={"name": "Ana Cruz", "phone": "5550100111", "note": "Call back about a crown price."}).status_code == 200
+    todo = client.get("/api/followups", auth=STAFF).json()["open"]
+    assert todo[0]["name"] == "Ana Cruz" and todo[0]["call_id"] is None
+    assert client.get("/static/desk.css").status_code == 200 and client.get("/dashboard", auth=STAFF).status_code == 200
