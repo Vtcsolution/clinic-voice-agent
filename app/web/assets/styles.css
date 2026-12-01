@@ -93,7 +93,7 @@ footer { border-top: 1px solid var(--line); padding: 18px 0 30px; font-size: 13p
 .pill.none { color: var(--muted); background: var(--cold-tint); }
 .blank { padding: 18px; color: var(--muted); font-size: 14px; border-top: 1px solid var(--line); }
 
-html, body { overflow-x: hidden; }
+body { overflow-x: clip; }
 .row .head, .row p, .row pre, .line { overflow-wrap: anywhere; }
 
 @media (max-width: 820px) {
