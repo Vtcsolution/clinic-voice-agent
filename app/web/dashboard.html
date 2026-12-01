@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Clinic dashboard</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;650;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div class="wrap">
+    <header class="top">
+      <div class="mark"><span id="clinic">Clinic</span></div>
+      <span class="tag">Front desk dashboard</span>
+    </header>
+    <div class="stats" id="stats"></div>
+    <section class="panel"><h2>Calls</h2><div id="calls"><div class="blank">Loading…</div></div></section>
+    <section class="panel"><h2>Upcoming visits</h2><div id="visits"><div class="blank">Loading…</div></div></section>
+    <footer><span>Refreshes every 15 seconds.</span><a href="/">Back to the demo</a></footer>
+  </div>
+  <script type="module" src="/static/dashboard.js"></script>
+</body>
+</html>

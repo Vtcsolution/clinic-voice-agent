@@ -1,0 +1,14 @@
+[Unit]
+Description=Clinic voice receptionist
+After=network.target
+
+[Service]
+WorkingDirectory=/var/www/clinic-voice
+ExecStart=/var/www/clinic-voice/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8200
+Restart=always
+RestartSec=3
+User=www-data
+Group=www-data
+
+[Install]
+WantedBy=multi-user.target
