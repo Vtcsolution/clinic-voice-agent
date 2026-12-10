@@ -1171,7 +1171,7 @@ PAGES.find = async (v) => {
     h("td", { class: "small soft" }, p.company_id ? `Opened ${p.opened ?? 0}x, ${p.calls ?? 0} calls, ${p.chats ?? 0} chats` : ""),
     h("td", {}, h("div", { class: "row-btns" },
       btn(p.company_id ? "Pitch" : "Make demo", () => pitchDialog(p), p.company_id ? "small" : "small primary"),
-      p.status === "pitched" ? btn("Replied", () => act(() => api(`/admin/prospects/${p.id}/status`, "POST", { status: "replied" }), "Marked.")), "small") : null,
+      p.status === "pitched" ? btn("Replied", () => act(() => api(`/admin/prospects/${p.id}/status`, "POST", { status: "replied" }), "Marked."), "small") : null,
       p.status === "replied" ? btn("Won", () => act(() => api(`/admin/prospects/${p.id}/status`, "POST", { status: "won" }), "Well done."), "small") : null,
       p.status !== "skipped" ? btn("Skip", () => act(() => api(`/admin/prospects/${p.id}`, "DELETE"), "Skipped. It will not come back."), "small") : null))));
   v.body = [pills, form, said,
