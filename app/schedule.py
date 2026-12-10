@@ -230,9 +230,10 @@ def check_availability(db: Session, company: Company, day: str, part_of_day: str
 def _row(a: Appointment, contact: Contact | None = None) -> dict:
     t = parse_time(a.time)
     return {"id": a.id, "day": a.day.isoformat(), "day_said": day_said(a.day), "time": a.time, "time_said": said(t) if t else a.time,
-            "minutes": a.minutes, "what": a.what, "with": a.resource, "status": a.status,
+            "minutes": a.minutes, "what": a.what, "with": "" if a.resource.startswith("car:") else a.resource, "status": a.status,
             "name": contact.name if contact else "", "phone": crm.phone_said(contact.phone) if contact else "",
-            "contact_id": a.contact_id, "reminder_status": a.reminder_status, "source": a.source}
+            "contact_id": a.contact_id, "reminder_status": a.reminder_status, "source": a.source,
+            "end_day": a.end_day.isoformat() if a.end_day else None, "deposit": a.deposit_status}
 
 
 def book(db: Session, company: Company, *, name: str, phone: str, day: str, time_text: str, what: str = "", resource: str = "",
@@ -309,6 +310,9 @@ def cancel(db: Session, company: Company, phone: str, day: str = "", source: str
     a = rows[0]
     a.status = "cancelled"
     crm.log(db, company.id, a.contact_id, "booking", f"Cancelled: {a.what}, {day_said(a.day)} at {a.time} (by {source}).")
+    from . import automation
+
+    automation.slot_freed(db, company, a)
     return {"ok": True, "say": f"Cancelled {a.what} on {day_said(a.day)} at {said(parse_time(a.time))}."}
 
 
@@ -332,3 +336,89 @@ def reschedule(db: Session, company: Company, phone: str, new_day: str, new_time
 
 def as_row(a: Appointment, contact: Contact | None) -> dict:
     return _row(a, contact)
+
+
+# ------------------------------------------------------------------ rentals: a car for a range of days
+
+def _rental_days(company: Company, from_day: str, to_day: str) -> tuple[date | None, date | None, str | None]:
+    a, b = parse_day(from_day), parse_day(to_day)
+    if a is None or b is None:
+        return None, None, "I did not get the dates. Send both as YYYY-MM-DD."
+    today = now(company).date()
+    if a < today:
+        return None, None, f"The pick-up day is in the past. Today is {day_said(today)}."
+    if b <= a:
+        return None, None, "The return day must be after the pick-up day."
+    if (b - a).days > 365:
+        return None, None, "For more than a year, the team will make an offer. Take their details."
+    return a, b, None
+
+
+def rental_free(db: Session, item: Item, a: date, b: date) -> bool:
+    return db.scalar(select(Appointment.id).where(Appointment.item_id == item.id, Appointment.status == "booked",
+                                                  Appointment.end_day.is_not(None), Appointment.day < b, Appointment.end_day > a)) is None
+
+
+def _rent_price(company: Company, item: Item, days: int) -> str:
+    if not item.price:
+        return "price on request"
+    if "day" in (item.price_note or ""):
+        return f"{company.currency} {item.price:,} per day, {company.currency} {item.price * days:,} for {days} days"
+    return f"{company.currency} {item.price:,} {item.price_note}".strip()
+
+
+def _rent_cars(db: Session, company: Company) -> list[Item]:
+    return [i for i in db.scalars(select(Item).where(Item.company_id == company.id, Item.active.is_(True)))
+            if "rent" in str((i.details or {}).get("purpose", "")).lower() or "day" in (i.price_note or "") or "month" in (i.price_note or "")]
+
+
+def check_rental(db: Session, company: Company, car: str, from_day: str, to_day: str) -> dict:
+    a, b, problem = _rental_days(company, from_day, to_day)
+    if problem:
+        return {"ok": False, "problem": problem}
+    days = (b - a).days
+    cars = _rent_cars(db, company)
+    wanted = find_item(db, company, car) if car else None
+    if wanted is not None and wanted not in cars:
+        wanted = None
+    free = [i for i in cars if rental_free(db, i, a, b)]
+    if wanted is not None and wanted in free:
+        return {"ok": True, "car": wanted.title, "days": days, "price": _rent_price(company, wanted, days),
+                "from_said": day_said(a), "to_said": day_said(b)}
+    others = [{"car": i.title, "price": _rent_price(company, i, days)} for i in free[:4]]
+    if not others:
+        return {"ok": False, "problem": "No rental car is free for those dates. Take their details so the team can look."}
+    why = f"{wanted.title} is taken for those dates." if wanted else "Here is what is free for those dates."
+    return {"ok": wanted is None, "problem" if wanted else "note": why, "free_cars": others, "days": days}
+
+
+def book_rental(db: Session, company: Company, *, name: str, phone: str, car: str, from_day: str, to_day: str, source: str = "manual",
+                call_id: str = "") -> dict:
+    if len((name or "").strip()) < 2:
+        return {"ok": False, "problem": "I need the full name first."}
+    if len(crm.phone_norm(phone, company.country_code)) < 8:
+        return {"ok": False, "problem": "I need a phone number to book. Ask for it and read it back."}
+    a, b, problem = _rental_days(company, from_day, to_day)
+    if problem:
+        return {"ok": False, "problem": problem}
+    item = find_item(db, company, car)
+    if item is None or item not in _rent_cars(db, company):
+        return {"ok": False, "problem": "I could not find that rental car. Call check_rental first."}
+    if not rental_free(db, item, a, b):
+        return {"ok": False, "problem": f"{item.title} is taken for those dates.", **{k: v for k, v in check_rental(db, company, "", from_day, to_day).items() if k == "free_cars"}}
+    days = (b - a).days
+    contact = crm.upsert_contact(db, company, name=name, phone=phone, source=source, interest=f"Rent {item.title}, {days} days")
+    row = Appointment(company_id=company.id, contact_id=contact.id, item_id=item.id, resource=f"car:{item.id}", day=a, end_day=b, time="10:00",
+                      minutes=company.slot_minutes or 60, what=f"Rental: {item.title}, {days} days, back {day_said(b)}", source=source, call_id=call_id or "")
+    try:
+        with db.begin_nested():
+            db.add(row)
+            db.flush()
+    except IntegrityError:
+        return {"ok": False, "problem": f"{item.title} was just taken. Offer another car."}
+    crm.advance(db, company, contact, crm.booked_stage(company))
+    contact.lead_status = "hot"
+    if "day" in (item.price_note or ""):
+        contact.value = item.price * days
+    crm.log(db, company.id, contact.id, "booking", f"Rental booked: {item.title}, {day_said(a)} to {day_said(b)} (by {source}).")
+    return {"ok": True, "booking_id": row.id, "say": f"Booked: {name}, {item.title} from {day_said(a)} to {day_said(b)}, {_rent_price(company, item, days)}. Pick-up at 10 AM."}

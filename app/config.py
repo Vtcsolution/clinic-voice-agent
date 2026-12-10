@@ -42,6 +42,15 @@ class Settings:
     wa_api_version: str
     # jobs
     jobs_on: bool
+    # email (weekly reports): any SMTP account
+    smtp_host: str
+    smtp_port: int
+    smtp_user: str
+    smtp_password: str
+    smtp_from: str
+    # pay links shown on the Plan page, one per plan
+    pay_links: dict
+    meta_pixel_id: str
 
 
 def settings() -> Settings:
@@ -65,4 +74,11 @@ def settings() -> Settings:
         wa_verify_token=_get("WHATSAPP_VERIFY_TOKEN"),
         wa_api_version=_get("WHATSAPP_API_VERSION", "v23.0"),
         jobs_on=_get("JOBS_ON", "1") == "1",
+        smtp_host=_get("SMTP_HOST"),
+        smtp_port=int(_get("SMTP_PORT", "465") or 465),
+        smtp_user=_get("SMTP_USER"),
+        smtp_password=_get("SMTP_PASSWORD"),
+        smtp_from=_get("SMTP_FROM") or _get("SMTP_USER"),
+        pay_links={k: _get(f"PAY_LINK_{k.upper()}") for k in ("starter", "growth", "pro")},
+        meta_pixel_id=_get("META_PIXEL_ID"),
     )

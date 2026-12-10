@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import crm, prompts, schedule
+from . import crm, plans, prompts, schedule
 from .config import settings
 from .models import Company, Contact, Conversation, Message, utcnow
 from .niches import niche
@@ -136,7 +136,7 @@ def answer(db: Session, company: Company, conv: Conversation, client=None) -> Me
     newest = db.scalar(select(Message.role).where(Message.conversation_id == conv.id, Message.role != "note").order_by(Message.id.desc()))
     if newest != "customer":   # already answered (several quick messages get one answer)
         return None
-    if not settings().anthropic_api_key and client is None:
+    if (not settings().anthropic_api_key and client is None) or not plans.chats_ok(db, company):
         already = db.scalar(select(Message.id).where(Message.conversation_id == conv.id, Message.role == "ai"))
         return None if already else add(db, conv, "ai", OFFLINE)
     try:

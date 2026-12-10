@@ -79,3 +79,41 @@ Later updates: `bash /var/www/greatodeal-crm/deploy/update.sh` (tests first; the
 
 - AI calls to leads go out 9 AM to 6 PM business time only, and never to contacts marked Do not call.
 - Clinics: the agents never give medical advice and send emergencies to 998. For real patient data, check where data may be hosted and sign the voice platform's data agreement first.
+
+## What runs by itself
+
+| What | How it starts | Where to set it |
+| --- | --- | --- |
+| A new lead is answered within a minute | Meta lead form, click-to-WhatsApp ad, portal email, website form (`/leads/<key>`), the `/demo` page | Automations 1 |
+| Missed call rescue | A caller hangs up early, or does not pick up an AI call | Automations 2 |
+| Follow-ups (24 h, 3 days, 7 days) | Every new lead; stops on a reply, a booking or STOP | Automations 3 |
+| Review question, 1 to 5 | Two hours after a booking is marked done; 4-5 get the Google link, 1-3 go to the team | Automations 4 |
+| Invitation back | The days set on each service or treatment | Automations 5, and the item |
+| Payment link and deposits | The AI sends the link; the team marks the deposit paid | Automations 6 |
+| Monday report by email | Needs SMTP_* in .env | Automations 7 |
+| WhatsApp campaigns | An approved template to a chosen group, 9 AM to 8 PM | Campaigns |
+| Portal lead emails | The leads mailbox is read every few minutes | Settings |
+| New listing finds its buyers | Adding a property or car | Follow-ups |
+
+WhatsApp rule to remember: a message we start (not a reply within 24 hours) must be an approved
+template. Make these in Meta Business with body values `{{1}}` first name, `{{2}}` business name
+(the invitation back has three: name, what they came for, business name), and type each template's
+name on the Automations page.
+
+## Your own ads
+
+Send ads to `PUBLIC_BASE_URL/demo` (add `?utm_campaign=...` and `?lang=ar` for Arabic). The visitor
+gets a demo with their business name in a minute, and becomes a lead in your own workspace (the
+company named after BRAND, niche "Other services"), with the ad that brought them. Connect your own
+WhatsApp, Facebook page and templates in that workspace so they are answered at once too.
+
+## Plans
+
+Demo and trial are capped (call minutes and AI replies), so a shared link cannot run up costs.
+After a customer pays, set the plan and the paid-until day in Companies, Plan. When that day passes
+the AI agents pause until it is renewed.
+
+## After changing the agents' tools
+
+Run "Set up voice agents" again on the Connections page: it sends the new tools (payment link,
+rental dates) to the voice platform.

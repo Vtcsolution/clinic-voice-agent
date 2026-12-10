@@ -13,13 +13,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import chat, crm, schedule, voice, whatsapp
+from .. import automation, channels, chat, crm, leads, plans, schedule, voice, whatsapp
 from ..config import settings
 from ..deps import Me, db_session, member, no_cross_site, owner
-from ..models import Activity, Appointment, Call, Company, Contact, Conversation, Item, Message, Task, User
+from ..models import Activity, AdCost, Appointment, Broadcast, Call, Company, Contact, Conversation, Item, Message, Task, User
 from ..niches import niche
 from ..security import aware, encrypt
-from .. import demo
+from .. import campaigns, demo, reports
 
 router = APIRouter(prefix="/api", dependencies=[Depends(no_cross_site)])
 
@@ -40,6 +40,8 @@ def contact_out(c: Contact, owners: dict[int, str] | None = None) -> dict:
     return {"id": c.id, "name": c.name, "phone": crm.phone_said(c.phone), "email": c.email, "source": c.source, "stage": c.stage,
             "lead_status": c.lead_status, "value": c.value, "interest": c.interest, "notes": c.notes, "details": c.details or {},
             "owner_id": c.owner_id, "owner": (owners or {}).get(c.owner_id or 0, ""), "do_not_call": c.do_not_call,
+            "no_marketing": c.no_marketing, "ad": " / ".join(x for x in (c.campaign, c.ad_name) if x), "visits": c.visits, "rating": c.rating,
+            "followups_running": c.nurture_next_at is not None,
             "created_at": iso(c.created_at), "last_activity_at": iso(c.last_activity_at)}
 
 
@@ -124,6 +126,7 @@ class ContactIn(BaseModel):
     details: dict | None = None
     owner_id: int | None = None
     do_not_call: bool | None = None
+    no_marketing: bool | None = None
     source: str = Field(default="manual", max_length=20)
 
 
@@ -174,7 +177,7 @@ def _apply(db: Session, me: Me, x: Contact, body: ContactIn) -> None:
         crm.set_stage(db, c, x, body.stage, me.user.id)
     if body.lead_status is not None and body.lead_status in {"", "hot", "follow_up", "cold"}:
         x.lead_status = body.lead_status
-    for key in ("value", "interest", "notes", "do_not_call"):
+    for key in ("value", "interest", "notes", "do_not_call", "no_marketing"):
         v = getattr(body, key)
         if v is not None:
             setattr(x, key, v)
@@ -378,7 +381,11 @@ def set_booking(booking_id: int, to: str, me: Me = Depends(member), db: Session 
     if to not in {"cancelled", "done", "no_show", "booked"}:
         raise HTTPException(status_code=404, detail="Unknown step.")
     a = _get(db, Appointment, booking_id, me.company)
-    a.status = to
+    before, a.status = a.status, to
+    if to == "done" and before != "done":
+        automation.visit_done(db, me.company, a)
+    if to == "cancelled" and before == "booked":
+        automation.slot_freed(db, me.company, a)
     words = {"cancelled": "Cancelled", "done": "Marked done", "no_show": "Marked no-show", "booked": "Booked again"}[to]
     crm.log(db, me.company.id, a.contact_id, "booking", f"{words}: {a.what}, {schedule.day_said(a.day)} at {a.time}.", me.user.id)
     return {"ok": True}
@@ -387,10 +394,11 @@ def set_booking(booking_id: int, to: str, me: Me = Depends(member), db: Session 
 # ------------------------------------------------------------------ inbox
 
 def conv_out(v: Conversation, names: dict[int, str], last: dict[int, str]) -> dict:
-    return {"id": v.id, "channel": v.channel, "name": names.get(v.contact_id or 0) or v.visitor_name or
-            (f"+{v.external_id}" if v.channel == "whatsapp" else "Website visitor"),
+    return {"id": v.id, "channel": v.channel, "channel_name": channels.NAMES.get(v.channel, v.channel),
+            "name": names.get(v.contact_id or 0) or v.visitor_name or
+            (f"+{v.external_id}" if v.channel == "whatsapp" else f"{channels.NAMES.get(v.channel, 'Website')} visitor"),
             "contact_id": v.contact_id, "ai_on": v.ai_on, "unread": v.unread, "last": last.get(v.id, ""),
-            "at": iso(v.last_message_at), "can_write": v.channel != "whatsapp" or whatsapp.can_write(v)}
+            "at": iso(v.last_message_at), "can_write": channels.can_write(v)}
 
 
 @router.get("/inbox")
@@ -430,14 +438,14 @@ def send(conv_id: int, body: SendIn, me: Me = Depends(member), db: Session = Dep
     c = me.company
     v = _get(db, Conversation, conv_id, c)
     status, ext = "", ""
-    if v.channel == "whatsapp":
-        if not whatsapp.can_write(v):
-            raise HTTPException(status_code=409, detail="WhatsApp only allows a free reply within 24 hours of their last message. Call them, or wait for them to write.")
-        ok, ext = whatsapp.send_text(c, v.external_id, body.text)
+    if v.channel != "web":
+        if not channels.can_write(v):
+            raise HTTPException(status_code=409, detail="A free reply is allowed only within 24 hours of their last message. Call them, or wait for them to write.")
+        ok, ext = channels.deliver(c, v, body.text)
         if not ok:
-            raise HTTPException(status_code=502, detail=f"WhatsApp did not send it: {ext}")
+            raise HTTPException(status_code=502, detail=f"It was not sent: {ext}")
         status = "sent"
-    chat.add(db, v, "staff", body.text.strip(), external_id=ext if v.channel == "whatsapp" else "", status=status)
+    chat.add(db, v, "staff", body.text.strip(), external_id=ext if v.channel != "web" else "", status=status)
     v.ai_on = False
     v.unread = 0
     return {"ok": True}
@@ -508,13 +516,14 @@ class ItemIn(BaseModel):
     price_note: str = Field(default="", max_length=60)
     category: str = Field(default="", max_length=60)
     minutes: int = Field(default=0, ge=0, le=24 * 60)
+    recall_days: int = Field(default=0, ge=0, le=3650)
     details: dict = {}
     active: bool = True
 
 
 def item_out(i: Item) -> dict:
     return {"id": i.id, "title": i.title, "price": i.price, "price_note": i.price_note, "category": i.category, "minutes": i.minutes,
-            "details": i.details or {}, "active": i.active}
+            "recall_days": i.recall_days, "details": i.details or {}, "active": i.active}
 
 
 @router.get("/items")
@@ -533,7 +542,25 @@ def add_item(body: ItemIn, me: Me = Depends(member), db: Session = Depends(db_se
     i = Item(company_id=me.company.id, **body.model_dump(exclude={"details"}), details=_item_details(me, body.details))
     db.add(i)
     db.flush()
-    return {"ok": True, "id": i.id}
+    found = _matches(db, me.company, i)
+    if found:
+        names = ", ".join(x.name or crm.phone_said(x.phone) for x in found[:6])
+        crm.add_task(db, me.company, f"New {niche(me.company.niche).item.lower()} \"{i.title}\" fits {len(found)} waiting: {names}. Tell them.",
+                     source="auto", ref=f"match:{i.id}")
+    return {"ok": True, "id": i.id, "matches": len(found)}
+
+
+def _matches(db: Session, company: Company, i: Item) -> list[Contact]:
+    keys = crm.stage_keys(company)
+    open_people = list(db.scalars(select(Contact).where(Contact.company_id == company.id, Contact.stage.not_in(keys[-2:])).limit(3000)))
+    return leads.matches(open_people, i)
+
+
+@router.get("/items/{item_id}/matches")
+def item_matches(item_id: int, me: Me = Depends(member), db: Session = Depends(db_session)) -> dict:
+    """Open leads whose wishes fit this property or car."""
+    i = _get(db, Item, item_id, me.company)
+    return {"contacts": [contact_out(x) for x in _matches(db, me.company, i)]}
 
 
 @router.put("/items/{item_id}")
@@ -603,6 +630,8 @@ def invite(body: MemberIn, me: Me = Depends(owner), db: Session = Depends(db_ses
         raise HTTPException(status_code=422, detail="That is not an email address.")
     if db.scalar(select(User.id).where(User.email == email)):
         raise HTTPException(status_code=409, detail="That email already has an account.")
+    if not plans.users_ok(db, me.company):
+        raise HTTPException(status_code=409, detail="Your plan's number of people is reached. Upgrade the plan to add more.")
     u = demo.add_user(db, me.company, email, body.name, "owner" if body.role == "owner" else "staff")
     token = demo.magic_link(db, u, "invite", days=7)
     return {"ok": True, "link": f"{settings().public_base_url}/go/{token}"}
@@ -674,12 +703,28 @@ def get_settings(me: Me = Depends(member), db: Session = Depends(db_session)) ->
              "note": "Calls leads back and answers the business number. Needs a phone number on the voice platform."},
             {"name": "AI chat on the website", "on": bool(s.anthropic_api_key and c.ai_chat_on), "note": "Paste the chat code into the website."},
             {"name": "WhatsApp", "on": whatsapp.connected(c), "note": "Connect the business WhatsApp number below."},
+            {"name": "Facebook lead ads, Messenger, Instagram", "on": channels.meta_connected(c),
+             "note": "Leads from ad forms are answered at once; page and Instagram messages land in the Inbox."},
+            {"name": "Portal lead emails", "on": bool(c.imap_host and c.imap_user and c.imap_password),
+             "note": "Property Finder, Bayut, Dubizzle and other lead emails become leads."},
             {"name": "WhatsApp reminders", "on": whatsapp.connected(c) and bool(c.wa_reminder_template) and c.reminders_on,
              "note": "Sent the day before each booking, with an approved WhatsApp template."},
         ],
+        "meta": {"page_id": c.fb_page_id, "ig_id": c.ig_account_id, "has_token": bool(c.fb_page_token), "webhook": f"{base}/meta/webhook"},
+        "mailbox": {"host": c.imap_host, "user": c.imap_user, "has_password": bool(c.imap_password)},
+        "lead_webhook": f"{base}/leads/{c.chat_key}",
+        "calendar_feed": f"{base}/cal/{_cal_token(c)}.ics",
         "whatsapp": {"phone_number_id": c.wa_phone_number_id, "has_token": bool(c.wa_token), "template": c.wa_reminder_template,
                      "language": c.wa_template_language, "webhook": f"{base}/whatsapp/webhook"},
     }
+
+
+def _cal_token(c: Company) -> str:
+    if not c.cal_token:
+        import secrets
+
+        c.cal_token = secrets.token_urlsafe(18)
+    return c.cal_token
 
 
 @router.put("/settings")
@@ -714,4 +759,224 @@ def save_whatsapp(body: WhatsAppIn, me: Me = Depends(owner), db: Session = Depen
         c.wa_token = ""
     c.wa_reminder_template = body.template.strip()
     c.wa_template_language = body.language.strip() or "en"
+    return {"ok": True}
+
+
+class MetaIn(BaseModel):
+    page_id: str = Field(default="", max_length=40)
+    ig_id: str = Field(default="", max_length=40)
+    token: str = Field(default="", max_length=1000)
+
+
+@router.put("/settings/meta")
+def save_meta(body: MetaIn, me: Me = Depends(owner), db: Session = Depends(db_session)) -> dict:
+    c = db.get(Company, me.company.id)
+    page, ig = "".join(ch for ch in body.page_id if ch.isdigit()), "".join(ch for ch in body.ig_id if ch.isdigit())
+    for column, value in ((Company.fb_page_id, page), (Company.ig_account_id, ig)):
+        if value and db.scalar(select(Company.id).where(column == value, Company.id != c.id)):
+            raise HTTPException(status_code=409, detail="That page or account is connected to another business.")
+    c.fb_page_id, c.ig_account_id = page, ig
+    if body.token.strip():
+        c.fb_page_token = encrypt(body.token.strip())
+    if not page and not ig:
+        c.fb_page_token = ""
+    return {"ok": True}
+
+
+class MailboxIn(BaseModel):
+    host: str = Field(default="", max_length=120)
+    user: str = Field(default="", max_length=200)
+    password: str = Field(default="", max_length=300)
+
+
+@router.put("/settings/mailbox")
+def save_mailbox(body: MailboxIn, me: Me = Depends(owner), db: Session = Depends(db_session)) -> dict:
+    """The mailbox that gets portal lead emails. It is tested before it is saved."""
+    c = db.get(Company, me.company.id)
+    host = body.host.strip().lower()
+    if not host:
+        c.imap_host = c.imap_user = c.imap_password = ""
+        return {"ok": True}
+    if not all(ch.isalnum() or ch in ".-" for ch in host) or "." not in host or host.endswith((".local", ".internal")) or host == "localhost":
+        raise HTTPException(status_code=422, detail="That is not a mail server name, e.g. imap.gmail.com.")
+    password = body.password.strip() or None
+    if password is None and not c.imap_password:
+        raise HTTPException(status_code=422, detail="The mailbox password is needed.")
+    import imaplib
+
+    from ..security import decrypt
+
+    try:
+        box = imaplib.IMAP4_SSL(host, 993, timeout=15)
+        box.login(body.user.strip(), password or decrypt(c.imap_password))
+        box.logout()
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=409, detail=f"Could not sign in to that mailbox: {str(exc)[:120]}") from exc
+    c.imap_host, c.imap_user = host, body.user.strip()
+    if password:
+        c.imap_password = encrypt(password)
+    return {"ok": True}
+
+
+class WebsiteIn(BaseModel):
+    url: str = Field(min_length=4, max_length=300)
+
+
+@router.post("/settings/website")
+def read_website(body: WebsiteIn, me: Me = Depends(owner), db: Session = Depends(db_session)) -> dict:
+    """Fill the list, hours and facts from the business's own website."""
+    from .. import site_import
+
+    c = db.get(Company, me.company.id)
+    try:
+        out = site_import.read_into(db, c, body.url)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail="The website could not be read just now. Try again.") from exc
+    c.website = c.website or body.url
+    return {"ok": True, **out}
+
+
+# ------------------------------------------------------------------ automations
+
+class StepIn(BaseModel):
+    hours: float = Field(ge=1, le=24 * 60)
+    text: str = Field(min_length=2, max_length=900)
+    template: str = Field(default="", max_length=80)
+
+
+class AutomationIn(BaseModel):
+    lead_reply_on: bool = True
+    lead_text: str = Field(min_length=2, max_length=900)
+    lead_template: str = Field(default="", max_length=80)
+    lead_call: bool = False
+    missed_on: bool = True
+    missed_text: str = Field(min_length=2, max_length=900)
+    missed_template: str = Field(default="", max_length=80)
+    followups_on: bool = True
+    followups: list[StepIn] = Field(default_factory=list, max_length=6)
+    review_on: bool = False
+    review_url: str = Field(default="", max_length=300)
+    review_text: str = Field(min_length=2, max_length=900)
+    review_template: str = Field(default="", max_length=80)
+    recall_on: bool = True
+    recall_text: str = Field(min_length=2, max_length=900)
+    recall_template: str = Field(default="", max_length=80)
+    payment_link: str = Field(default="", max_length=300)
+    report_on: bool = True
+
+
+@router.get("/automation")
+def get_automation(me: Me = Depends(member)) -> dict:
+    c = me.company
+    return {"automation": automation.get(c), "whatsapp": whatsapp.connected(c), "mail": reports.mail_ready(),
+            "can_call": bool(c.voice_from_number or settings().voice_from_number)}
+
+
+@router.put("/automation")
+def save_automation(body: AutomationIn, me: Me = Depends(owner), db: Session = Depends(db_session)) -> dict:
+    c = db.get(Company, me.company.id)
+    data = body.model_dump()
+    for key in ("review_url", "payment_link"):
+        if data[key] and not data[key].lower().startswith("https://"):
+            raise HTTPException(status_code=422, detail="Links must start with https://")
+    data["followups"] = sorted(data["followups"], key=lambda x: x["hours"])
+    c.automation = data
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ results, sources, plan
+
+@router.get("/results")
+def get_results(days: int = 30, me: Me = Depends(member), db: Session = Depends(db_session)) -> dict:
+    return reports.results(db, me.company, max(1, min(days, 365)))
+
+
+@router.get("/sources")
+def get_sources(days: int = 30, me: Me = Depends(member), db: Session = Depends(db_session)) -> dict:
+    return reports.sources(db, me.company, max(1, min(days, 365)))
+
+
+class SpendIn(BaseModel):
+    key: str = Field(min_length=3, max_length=200)
+    spend: int = Field(ge=0, le=10**9)
+
+
+@router.put("/sources/spend")
+def set_spend(body: SpendIn, me: Me = Depends(member), db: Session = Depends(db_session)) -> dict:
+    row = db.scalar(select(AdCost).where(AdCost.company_id == me.company.id, AdCost.key == body.key))
+    if row:
+        row.spend = body.spend
+    else:
+        db.add(AdCost(company_id=me.company.id, key=body.key, spend=body.spend))
+    return {"ok": True}
+
+
+@router.get("/plan")
+def get_plan(me: Me = Depends(member), db: Session = Depends(db_session)) -> dict:
+    links = settings().pay_links
+    return {"plan": plans.state(db, me.company),
+            "plans": [{"key": k, **{x: plans.PLANS[k][x] for x in ("label", "price", "call_minutes", "ai_replies", "users")}, "pay_link": links.get(k, "")}
+                      for k in plans.PAID], "currency": "AED", "contact_email": settings().contact_email}
+
+
+# ------------------------------------------------------------------ campaigns
+
+class CampaignIn(BaseModel):
+    name: str = Field(min_length=2, max_length=160)
+    template: str = Field(min_length=1, max_length=80)
+    language: str = Field(default="en", max_length=10)
+    segment: dict = {}
+
+
+def _segment(raw: dict) -> dict:
+    out = {k: str(raw[k])[:40] for k in ("stage", "lead_status", "source") if raw.get(k)}
+    try:
+        if int(raw.get("quiet_days") or 0) > 0:
+            out["quiet_days"] = min(int(raw["quiet_days"]), 3650)
+    except (TypeError, ValueError):
+        pass
+    if raw.get("visited"):
+        out["visited"] = True
+    return out
+
+
+@router.get("/campaigns")
+def get_campaigns(me: Me = Depends(member), db: Session = Depends(db_session)) -> dict:
+    rows = db.scalars(select(Broadcast).where(Broadcast.company_id == me.company.id).order_by(Broadcast.id.desc()).limit(100))
+    return {"whatsapp": whatsapp.connected(me.company),
+            "campaigns": [{"id": b.id, "name": b.name, "template": b.template, "status": b.status, "total": b.total, "sent": b.sent,
+                           "failed": b.failed, "at": iso(b.created_at)} for b in rows]}
+
+
+@router.post("/campaigns/count")
+def count_campaign(body: dict, me: Me = Depends(member), db: Session = Depends(db_session)) -> dict:
+    return {"people": len(campaigns.audience(db, me.company, _segment(body)))}
+
+
+@router.post("/campaigns")
+def start_campaign(body: CampaignIn, me: Me = Depends(owner), db: Session = Depends(db_session)) -> dict:
+    if not whatsapp.connected(me.company):
+        raise HTTPException(status_code=409, detail="Connect WhatsApp first (Settings).")
+    b = campaigns.start(db, me.company, body.name, body.template.strip(), body.language.strip(), _segment(body.segment))
+    return {"ok": True, "id": b.id, "people": b.total}
+
+
+@router.post("/campaigns/{campaign_id}/stop")
+def stop_campaign(campaign_id: int, me: Me = Depends(owner), db: Session = Depends(db_session)) -> dict:
+    b = _get(db, Broadcast, campaign_id, me.company)
+    if b.status == "sending":
+        b.status = "stopped"
+    return {"ok": True}
+
+
+@router.post("/bookings/{booking_id}/deposit/{to}")
+def set_deposit(booking_id: int, to: str, me: Me = Depends(member), db: Session = Depends(db_session)) -> dict:
+    if to not in {"paid", "requested", "none"}:
+        raise HTTPException(status_code=404, detail="Unknown step.")
+    a = _get(db, Appointment, booking_id, me.company)
+    a.deposit_status = "" if to == "none" else to
+    if to == "paid":
+        crm.log(db, me.company.id, a.contact_id, "booking", f"Deposit paid for {a.what}.", me.user.id)
     return {"ok": True}

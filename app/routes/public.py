@@ -4,15 +4,15 @@ its call agent, chat with its chat agent), and the website chat bubble's endpoin
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import chat, voice
+from .. import automation, chat, demo, leads, voice
 from ..config import settings
 from ..deps import COOKIE, Limiter, client_ip, db_session
-from ..models import Company, Conversation, Message
+from ..models import Appointment, Company, Contact, Conversation, Message, User
 from ..niches import NICHES, niche
 from ..schedule import hours_said
 from ..security import new_token
@@ -44,6 +44,11 @@ def app_page(request: Request):
     return page("app.html")
 
 
+@router.get("/demo")
+def demo_page() -> FileResponse:
+    return page("demo.html")
+
+
 @router.get("/c/{slug}")
 def business_page(slug: str) -> FileResponse:
     return page("business.html")
@@ -62,7 +67,7 @@ def health() -> dict:
 @router.get("/api/public/niches")
 def niches() -> dict:
     s = settings()
-    return {"brand": s.brand, "contact_email": s.contact_email,
+    return {"brand": s.brand, "contact_email": s.contact_email, "pixel": s.meta_pixel_id,
             "niches": [{"key": n.key, "label": n.label, "pitch": n.pitch} for n in NICHES.values()]}
 
 
@@ -93,6 +98,7 @@ def _by_key(db: Session, key: str) -> Company:
 
 class StartIn(BaseModel):
     visitor: str = Field(default="", max_length=80)
+    lang: str = Field(default="", max_length=5)
 
 
 @router.post("/chat/{key}/start")
@@ -107,6 +113,8 @@ def chat_start(key: str, body: StartIn, request: Request, db: Session = Depends(
         visitor = new_token()
     first = c.greeting.strip() if c.greeting.strip() and "calling" not in c.greeting.lower() else \
         f"Hi, I'm {c.agent_name} from {c.name}. How can I help you today?"
+    if body.lang.lower().startswith("ar"):
+        first = f"مرحباً، أنا {c.agent_name} من {c.name}. كيف أقدر أساعدك اليوم؟"
     return {"visitor": visitor, "name": c.name, "agent": c.agent_name, "greeting": first,
             "messages": _messages(db, c, visitor, 0) if known else []}
 
@@ -132,7 +140,7 @@ def chat_send(key: str, body: SayIn, request: Request, db: Session = Depends(db_
         raise HTTPException(status_code=429, detail="Please slow down a little.")
     conv = chat.conversation(db, c, "web", body.visitor, "")
     chat.add(db, conv, "customer", body.text.strip())
-    chat.answer(db, c, conv)
+    automation.respond(db, c, conv)
     return {"messages": _messages(db, c, body.visitor, body.after), "ai_on": conv.ai_on}
 
 
@@ -143,3 +151,115 @@ def chat_poll(key: str, visitor: str, after: int = 0, db: Session = Depends(db_s
     if len(visitor) < 30:
         raise HTTPException(status_code=404, detail="Not found.")
     return {"messages": _messages(db, c, visitor, after)}
+
+
+# ------------------------------------------------------------------ the calendar feed
+
+def _ics(text: str) -> str:
+    return (text or "").replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+
+
+@router.get("/cal/{token}.ics")
+def calendar_feed(token: str, person: str = "", db: Session = Depends(db_session)) -> Response:
+    """Bookings as a calendar that Google, Apple and Outlook can subscribe to. The address is the key."""
+    from datetime import datetime, timedelta, timezone
+
+    c = db.scalar(select(Company).where(Company.cal_token == token, Company.active.is_(True))) if len(token) >= 16 else None
+    if c is None:
+        raise HTTPException(status_code=404, detail="Not found.")
+    today = datetime.now(timezone.utc).date()
+    q = select(Appointment).where(Appointment.company_id == c.id, Appointment.status == "booked",
+                                  Appointment.day >= today - timedelta(days=30)).order_by(Appointment.day, Appointment.time).limit(2000)
+    if person:
+        q = q.where(Appointment.resource == person)
+    rows = list(db.scalars(q))
+    people = {x.id: x for x in db.scalars(select(Contact).where(Contact.id.in_({a.contact_id for a in rows if a.contact_id})))} if rows else {}
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    out = ["BEGIN:VCALENDAR", "VERSION:2.0", f"PRODID:-//{settings().brand}//CRM//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH",
+           f"X-WR-CALNAME:{_ics(c.name)} bookings", f"X-WR-TIMEZONE:{c.timezone}", "REFRESH-INTERVAL;VALUE=DURATION:PT15M", "X-PUBLISHED-TTL:PT15M"]
+    for a in rows:
+        who = people.get(a.contact_id or 0)
+        name = (who.name if who else "") or "Customer"
+        out += ["BEGIN:VEVENT", f"UID:booking-{a.id}@{c.slug}", f"DTSTAMP:{stamp}"]
+        if a.end_day:   # a rental: whole days
+            out += [f"DTSTART;VALUE=DATE:{a.day:%Y%m%d}", f"DTEND;VALUE=DATE:{a.end_day + timedelta(days=1):%Y%m%d}"]
+        else:
+            start = datetime.combine(a.day, datetime.strptime(a.time, "%H:%M").time())
+            end = start + timedelta(minutes=a.minutes or 30)
+            out += [f"DTSTART;TZID={c.timezone}:{start:%Y%m%dT%H%M%S}", f"DTEND;TZID={c.timezone}:{end:%Y%m%dT%H%M%S}"]
+        notes = "\n".join(x for x in (f"Phone: +{who.phone}" if who and who.phone else "", f"With: {a.resource}" if a.resource and not a.resource.startswith("car:") else "",
+                                      f"Booked by: {a.source}") if x)
+        out += [f"SUMMARY:{_ics(name)}: {_ics(a.what)}", f"DESCRIPTION:{_ics(notes)}", f"LOCATION:{_ics(c.address or c.name)}", "END:VEVENT"]
+    out.append("END:VCALENDAR")
+    return Response("\r\n".join(out) + "\r\n", media_type="text/calendar; charset=utf-8", headers={"Cache-Control": "private, max-age=300"})
+
+
+# ------------------------------------------------------------------ "make my own demo" (the page your ads send people to)
+
+demo_limit = Limiter(4, 60 * 60)         # demos per address per hour
+HOUSE = "house_company"
+
+
+def house(db: Session) -> Company:
+    """Your own company inside the platform: people who ask for a demo become its leads."""
+    row = voice.stored(db, HOUSE)
+    c = db.get(Company, int(row)) if row.isdigit() else None
+    if c is None:
+        s = settings()
+        c = demo.create_company(db, name=s.brand, niche_key="services", email=s.contact_email, agent_name="Sara")
+        c.plan, c.knowledge = "pro", niche("services").sample_knowledge
+        from ..models import Item
+
+        for it in niche("services").sample_items:
+            db.add(Item(company_id=c.id, title=it["title"], price=it.get("price", 0), price_note=it.get("price_note", ""),
+                        category=it.get("category", ""), details=dict(it.get("details") or {}), minutes=it.get("minutes", 0)))
+        voice.store(db, HOUSE, str(c.id))
+        db.flush()
+    return c
+
+
+class DemoIn(BaseModel):
+    business: str = Field(min_length=2, max_length=160)
+    niche: str
+    name: str = Field(min_length=2, max_length=120)
+    phone: str = Field(min_length=7, max_length=30)
+    email: str = Field(default="", max_length=200)
+    site: str = Field(default="", max_length=300)
+    city: str = Field(default="Dubai", max_length=80)
+    ad: str = Field(default="", max_length=200)          # utm_campaign or the ad's name, from the page address
+    website: str = Field(default="", max_length=200)     # a trap: people never see this field
+
+
+@router.post("/demo/start")
+def demo_start(body: DemoIn, request: Request, db: Session = Depends(db_session)) -> dict:
+    """A visitor from an ad gets their own demo in a minute, and becomes a lead in your own CRM."""
+    if body.website:
+        return {"ok": True, "link": f"{settings().public_base_url}/"}
+    if body.niche not in NICHES:
+        raise HTTPException(status_code=422, detail="Pick your kind of business.")
+    if not demo_limit.ok(client_ip(request)):
+        raise HTTPException(status_code=429, detail="Too many demos from here. Try again in an hour.")
+    email = body.email.strip().lower()
+    if email and ("@" not in email or db.scalar(select(User.id).where(User.email == email))):
+        email = ""    # a known or odd email: the demo still opens, just without that login
+    c = demo.create_company(db, name=body.business, niche_key=body.niche, city=body.city, phone=body.phone, email=email,
+                            website=body.site.strip(), is_demo=True, prospect_email=email)
+    demo.seed(db, c)
+    read = False
+    if body.site.strip() and settings().anthropic_api_key:
+        from .. import site_import
+
+        try:
+            with db.begin_nested():
+                site_import.read_into(db, c, body.site.strip())
+            read = True
+        except Exception:  # noqa: BLE001  the sample data stays
+            pass
+    u = demo.add_user(db, c, email or f"demo-{c.slug}@{c.slug}.demo", body.name, "owner")
+    token = demo.magic_link(db, u, "demo", days=demo.DEMO_DAYS)
+    base = settings().public_base_url
+    h = house(db)
+    leads.take(db, h, name=body.name, phone=body.phone, email_addr=email, origin="the demo page", source="ad" if body.ad else "form",
+               message=f"Made a demo for {body.business} ({niche(body.niche).label}, {body.city}): {base}/c/{c.slug}", campaign=body.ad,
+               details={"company": body.business, "need": niche(body.niche).label})
+    return {"ok": True, "link": f"{base}/go/{token}", "page": f"{base}/c/{c.slug}", "read_site": read}

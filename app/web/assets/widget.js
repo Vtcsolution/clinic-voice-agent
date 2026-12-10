@@ -7,7 +7,11 @@
   const key = me.dataset.key;
   const base = new URL(me.src).origin;
   const color = me.dataset.color || "#0e6f63";
-  const rtl = document.documentElement.dir === "rtl";
+  const ar = (me.dataset.lang || document.documentElement.lang || "").toLowerCase().startsWith("ar");
+  const rtl = ar || document.documentElement.dir === "rtl";
+  const T = ar
+    ? { chat: "محادثة", fast: "نرد عادةً فوراً", write: "اكتب رسالة", send: "إرسال", down: "المحادثة غير متاحة الآن.", typing: "يكتب...", open: "تحدث معنا" }
+    : { chat: "Chat", fast: "Usually answers at once", write: "Write a message", send: "Send", down: "The chat is not available right now.", typing: "is writing...", open: "Chat with us" };
   const store = `crm-chat-${key}`;
   let visitor = localStorage.getItem(store) || "", after = 0, started = false, agent = "Assistant";
 
@@ -33,9 +37,9 @@
     input { flex: 1; border: 1px solid #dde4e8; border-radius: 10px; padding: 9px 11px; font-size: 14px; }
     form button { background: ${color}; color: #fff; border: 0; border-radius: 10px; padding: 0 14px; font-weight: 600; cursor: pointer; }
   </style>
-  <div class="box" part="box"><div class="head"><div><b class="title">Chat</b><small>Usually answers at once</small></div><button class="x" aria-label="Close">&times;</button></div>
-    <div class="msgs"></div><form><input maxlength="1000" placeholder="Write a message" aria-label="Message"><button>Send</button></form></div>
-  <button class="open" aria-label="Chat with us"><svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/></svg></button>`;
+  <div class="box" part="box" dir="${rtl ? "rtl" : "ltr"}"><div class="head"><div><b class="title">${T.chat}</b><small>${T.fast}</small></div><button class="x" aria-label="Close">&times;</button></div>
+    <div class="msgs"></div><form><input maxlength="1000" placeholder="${T.write}" aria-label="${T.write}"><button>${T.send}</button></form></div>
+  <button class="open" aria-label="${T.open}"><svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/></svg></button>`;
   document.body.appendChild(host);
   const box = root.querySelector(".box"), msgs = root.querySelector(".msgs"), form = root.querySelector("form"), text = root.querySelector("input");
 
@@ -64,7 +68,7 @@
     if (started) return;
     started = true;
     try {
-      const d = await post("start", { visitor });
+      const d = await post("start", { visitor, lang: ar ? "ar" : "" });
       visitor = d.visitor;
       agent = d.agent;
       localStorage.setItem(store, visitor);
@@ -73,7 +77,7 @@
       show(d.messages);
     } catch (e) {
       started = false;
-      add("note", "The chat is not available right now.");
+      add("note", T.down);
     }
   }
   root.querySelector(".open").addEventListener("click", () => { box.classList.toggle("on"); if (box.classList.contains("on")) { start(); text.focus(); } });
@@ -84,7 +88,7 @@
     if (!t || !visitor) return;
     text.value = "";
     add("me", t);
-    const wait = add("note", `${agent} is writing...`);
+    const wait = add("note", `${agent} ${T.typing}`);
     try {
       const d = await post("send", { visitor, text: t, after });
       wait.remove();

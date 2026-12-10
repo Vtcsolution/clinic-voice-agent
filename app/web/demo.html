@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Your own AI receptionist demo in one minute</title>
+  <meta name="description" content="See an AI agent answer calls, WhatsApp and website chat as your business. Free demo, ready in one minute.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/ui.css">
+  <link rel="stylesheet" href="/static/site.css">
+</head>
+<body>
+  <div class="wrap">
+    <header class="top">
+      <b id="brand">Greatodeal</b>
+      <nav><button class="btn" type="button" id="language">العربية</button></nav>
+    </header>
+    <section class="hero">
+      <div>
+        <h1 data-t>Never lose a lead again. Try your own AI receptionist now.</h1>
+        <p class="lede" data-t>It answers every call, WhatsApp and website chat in English and Arabic, day and night, books the customer in, and follows up until they decide.</p>
+        <ul class="points">
+          <li data-t>Leads from your Meta ads answered within one minute, not the next morning.</li>
+          <li data-t>Missed calls get a WhatsApp message at once.</li>
+          <li data-t>Reminders, confirmations and Google review requests go out by themselves.</li>
+          <li data-t>You see what every ad brings: leads, bookings and the cost of each.</li>
+        </ul>
+        <p class="soft small" data-t>Free. No card. Your demo is made with your business name, and you can talk to the agent right away.</p>
+      </div>
+      <form class="card demo-form" id="form">
+        <b data-t>Make my demo</b>
+        <label class="f"><span data-t>Business name</span><input name="business" required minlength="2" maxlength="160"></label>
+        <label class="f"><span data-t>Kind of business</span><select name="niche" id="niche" required></select></label>
+        <label class="f"><span data-t>Your name</span><input name="name" required minlength="2" maxlength="120" autocomplete="name"></label>
+        <label class="f"><span data-t>WhatsApp number</span><input name="phone" required minlength="7" maxlength="30" inputmode="tel" placeholder="050 123 4567" autocomplete="tel"></label>
+        <label class="f"><span data-t>Email (optional)</span><input name="email" type="email" maxlength="200" autocomplete="email"></label>
+        <label class="f"><span data-t>Your website (optional)</span><input name="site" maxlength="300" placeholder="https://"><small data-t>If you add it, the agent learns your real services and prices.</small></label>
+        <input name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;height:0;width:0;opacity:0">
+        <button class="btn primary big" type="submit" id="go" data-t>Make my demo</button>
+        <p class="state" id="state"></p>
+      </form>
+      <div class="card demo-form" id="done" hidden>
+        <b data-t>Your demo is ready</b>
+        <p class="soft" data-t>Talk to your AI agent first, then open your dashboard: the call and the chat are already there.</p>
+        <a class="btn primary big" id="page" target="_blank" rel="noopener" data-t>Talk to my AI agent</a>
+        <a class="btn big" id="link" data-t>Open my dashboard</a>
+        <p class="soft small" data-t>We will also message you on WhatsApp to help you set it up.</p>
+      </div>
+    </section>
+    <footer class="foot small muted" id="foot"></footer>
+  </div>
+  <script type="module">
+    const AR = {
+      "Never lose a lead again. Try your own AI receptionist now.": "لا تخسر أي عميل بعد اليوم. جرّب موظف الاستقبال الذكي الخاص بك الآن.",
+      "It answers every call, WhatsApp and website chat in English and Arabic, day and night, books the customer in, and follows up until they decide.": "يرد على كل مكالمة ورسالة واتساب ومحادثة في موقعك بالعربية والإنجليزية، ليلاً ونهاراً، ويحجز للعميل، ويتابعه حتى يقرر.",
+      "Leads from your Meta ads answered within one minute, not the next morning.": "عملاء إعلانات ميتا يحصلون على رد خلال دقيقة، وليس في صباح اليوم التالي.",
+      "Missed calls get a WhatsApp message at once.": "المكالمات الفائتة تصلها رسالة واتساب فوراً.",
+      "Reminders, confirmations and Google review requests go out by themselves.": "التذكيرات والتأكيدات وطلبات تقييم جوجل تُرسل تلقائياً.",
+      "You see what every ad brings: leads, bookings and the cost of each.": "ترى ما يجلبه كل إعلان: العملاء والحجوزات وتكلفة كل منها.",
+      "Free. No card. Your demo is made with your business name, and you can talk to the agent right away.": "مجاناً وبدون بطاقة. نجهّز العرض باسم نشاطك التجاري، ويمكنك التحدث مع المساعد فوراً.",
+      "Make my demo": "جهّز عرضي التجريبي", "Business name": "اسم النشاط التجاري", "Kind of business": "نوع النشاط", "Your name": "اسمك",
+      "WhatsApp number": "رقم الواتساب", "Email (optional)": "البريد الإلكتروني (اختياري)", "Your website (optional)": "موقعك الإلكتروني (اختياري)",
+      "If you add it, the agent learns your real services and prices.": "إذا أضفته، يتعلم المساعد خدماتك وأسعارك الحقيقية.",
+      "Your demo is ready": "عرضك التجريبي جاهز",
+      "Talk to your AI agent first, then open your dashboard: the call and the chat are already there.": "تحدث مع مساعدك الذكي أولاً، ثم افتح لوحة التحكم: ستجد المكالمة والمحادثة هناك.",
+      "Talk to my AI agent": "تحدث مع مساعدي الذكي", "Open my dashboard": "افتح لوحة التحكم",
+      "We will also message you on WhatsApp to help you set it up.": "سنراسلك أيضاً على واتساب لمساعدتك في الإعداد.",
+      "Making your demo... this takes up to a minute.": "جارٍ تجهيز عرضك... قد يستغرق دقيقة.",
+      "Real estate": "العقارات", "Clinics and doctors": "العيادات والأطباء", "Beauty salons and spas": "صالونات التجميل والسبا",
+      "Car rental and dealers": "تأجير وبيع السيارات", "Other services": "خدمات أخرى",
+    };
+    const $ = (id) => document.getElementById(id);
+    const q = new URLSearchParams(location.search);
+    let lang = q.get("lang") || localStorage.getItem("lang") || ((navigator.language || "").startsWith("ar") ? "ar" : "en");
+    const tr = (t) => (lang === "ar" && AR[t]) || t;
+    document.querySelectorAll("[data-t]").forEach((el) => (el.dataset.en = el.textContent));
+    let niches = [];
+    function draw() {
+      document.documentElement.lang = lang;
+      document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
+      document.querySelectorAll("[data-t]").forEach((el) => (el.textContent = tr(el.dataset.en)));
+      $("language").textContent = lang === "ar" ? "English" : "العربية";
+      const keep = $("niche").value || q.get("niche") || "";
+      $("niche").replaceChildren(...niches.map((n) => Object.assign(document.createElement("option"), { value: n.key, textContent: tr(n.label), selected: n.key === keep })));
+    }
+    $("language").addEventListener("click", () => { lang = lang === "ar" ? "en" : "ar"; localStorage.setItem("lang", lang); draw(); });
+
+    const d = await (await fetch("/api/public/niches")).json();
+    niches = d.niches;
+    $("brand").textContent = d.brand;
+    $("foot").textContent = `${d.brand}. AI agents and CRM for UAE businesses.`;
+    draw();
+    if (d.pixel && /^\d{5,20}$/.test(d.pixel)) {   // your own Meta pixel: counts the visit and the lead for your ads
+      window.fbq = function () { (window.fbq.q = window.fbq.q || []).push(arguments); };
+      window.fbq.loaded = true; window.fbq.version = "2.0"; window.fbq.q = [];
+      const s = document.createElement("script");
+      s.async = true; s.src = "https://connect.facebook.net/en_US/fbevents.js";
+      document.head.append(s);
+      window.fbq("init", d.pixel); window.fbq("track", "PageView");
+    }
+    $("form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const body = Object.fromEntries(new FormData(e.target).entries());
+      body.ad = [q.get("utm_campaign"), q.get("utm_content")].filter(Boolean).join(" / ").slice(0, 200);
+      $("go").disabled = true;
+      $("state").className = "state";
+      $("state").textContent = tr("Making your demo... this takes up to a minute.");
+      try {
+        const r = await fetch("/demo/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        const out = await r.json();
+        if (!r.ok) throw new Error(typeof out.detail === "string" ? out.detail : "Please check the form and try again.");
+        $("page").href = out.page || out.link;
+        $("link").href = out.link;
+        $("form").hidden = true;
+        $("done").hidden = false;
+        if (window.fbq) window.fbq("track", "Lead");
+      } catch (err) {
+        $("state").className = "state bad";
+        $("state").textContent = err.message;
+        $("go").disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

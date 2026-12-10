@@ -61,6 +61,21 @@ class Company(Base):
     wa_reminder_template: Mapped[str] = mapped_column(String(80), default="")
     wa_template_language: Mapped[str] = mapped_column(String(10), default="en")
     reminders_on: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Facebook page and Instagram: lead ads, Messenger and Instagram messages
+    fb_page_id: Mapped[str] = mapped_column(String(40), default="", index=True)
+    ig_account_id: Mapped[str] = mapped_column(String(40), default="", index=True)
+    fb_page_token: Mapped[str] = mapped_column(Text, default="")     # encrypted
+    # a mailbox that receives portal leads (Property Finder, Bayut, Dubizzle...)
+    imap_host: Mapped[str] = mapped_column(String(120), default="")
+    imap_user: Mapped[str] = mapped_column(String(200), default="")
+    imap_password: Mapped[str] = mapped_column(Text, default="")     # encrypted
+    # what runs by itself: see automation.py for the keys
+    automation: Mapped[dict] = mapped_column(JSON, default=dict)
+    # plan and billing
+    plan: Mapped[str] = mapped_column(String(20), default="trial")
+    paid_until: Mapped[date | None] = mapped_column(Date, nullable=True)
+    cal_token: Mapped[str] = mapped_column(String(40), default="", index=True)   # the private calendar feed
+    last_report_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     # demo workspaces made for a prospect
     is_demo: Mapped[bool] = mapped_column(Boolean, default=False)
     prospect_email: Mapped[str] = mapped_column(String(200), default="")
@@ -123,6 +138,17 @@ class Contact(Base):
     details: Mapped[dict] = mapped_column(JSON, default=dict)        # niche fields: budget, area, beds, car model...
     language: Mapped[str] = mapped_column(String(10), default="")
     do_not_call: Mapped[bool] = mapped_column(Boolean, default=False)
+    no_marketing: Mapped[bool] = mapped_column(Boolean, default=False)   # they wrote STOP
+    # where an ad lead came from
+    ad_id: Mapped[str] = mapped_column(String(60), default="", index=True)
+    ad_name: Mapped[str] = mapped_column(String(200), default="")
+    campaign: Mapped[str] = mapped_column(String(200), default="")
+    # automatic follow-ups: the next step to send and when; None = not running
+    nurture_step: Mapped[int] = mapped_column(Integer, default=0)
+    nurture_next_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    review_state: Mapped[str] = mapped_column(String(10), default="")   # '' | asked | done
+    rating: Mapped[int] = mapped_column(Integer, default=0)            # 1 to 5, from the review question
+    visits: Mapped[int] = mapped_column(Integer, default=0)            # bookings marked done
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     last_activity_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
@@ -139,6 +165,7 @@ class Item(Base):
     category: Mapped[str] = mapped_column(String(60), default="")
     details: Mapped[dict] = mapped_column(JSON, default=dict)
     minutes: Mapped[int] = mapped_column(Integer, default=0)          # how long a booking for it takes, if bookable
+    recall_days: Mapped[int] = mapped_column(Integer, default=0)      # invite them back this many days after a visit
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = _created()
 
@@ -163,6 +190,10 @@ class Appointment(Base):
     call_id: Mapped[str] = mapped_column(String(80), default="")
     reminder_status: Mapped[str] = mapped_column(String(20), default="")  # '' | sent | confirmed | failed
     reminder_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    end_day: Mapped[date | None] = mapped_column(Date, nullable=True)   # a rental: the day the car comes back
+    deposit_status: Mapped[str] = mapped_column(String(12), default="")  # '' | requested | paid
+    review_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)   # ask how it went
+    recall_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)   # invite them back
     created_at: Mapped[datetime] = _created()
 
 
@@ -255,3 +286,38 @@ class Setting(Base):
     key: Mapped[str] = mapped_column(String(80), primary_key=True)
     value: Mapped[str] = mapped_column(Text, default="")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class Broadcast(Base):
+    """A WhatsApp campaign: one approved template to a group of contacts."""
+    __tablename__ = "broadcasts"
+    id: Mapped[int] = _id()
+    company_id: Mapped[int] = _company()
+    name: Mapped[str] = mapped_column(String(160))
+    template: Mapped[str] = mapped_column(String(80))
+    language: Mapped[str] = mapped_column(String(10), default="en")
+    segment: Mapped[dict] = mapped_column(JSON, default=dict)        # {stage, lead_status, source, quiet_days}
+    status: Mapped[str] = mapped_column(String(10), default="sending")  # sending | done | stopped
+    total: Mapped[int] = mapped_column(Integer, default=0)
+    sent: Mapped[int] = mapped_column(Integer, default=0)
+    failed: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = _created()
+
+
+class BroadcastSend(Base):
+    __tablename__ = "broadcast_sends"
+    __table_args__ = (UniqueConstraint("broadcast_id", "contact_id", name="one_send"),)
+    id: Mapped[int] = _id()
+    broadcast_id: Mapped[int] = mapped_column(ForeignKey("broadcasts.id", ondelete="CASCADE"), index=True)
+    contact_id: Mapped[int] = mapped_column(ForeignKey("contacts.id", ondelete="CASCADE"))
+    status: Mapped[str] = mapped_column(String(10), default="waiting")  # waiting | sent | failed
+
+
+class AdCost(Base):
+    """What was spent on a source or an ad, typed in by the business, for cost per lead."""
+    __tablename__ = "ad_costs"
+    __table_args__ = (UniqueConstraint("company_id", "key", name="one_cost"),)
+    id: Mapped[int] = _id()
+    company_id: Mapped[int] = _company()
+    key: Mapped[str] = mapped_column(String(200))
+    spend: Mapped[int] = mapped_column(Integer, default=0)

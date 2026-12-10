@@ -46,9 +46,11 @@ def incoming(payload: dict) -> list[dict]:
                     text = ((i.get("button_reply") or i.get("list_reply") or {}).get("title")) or ""
                 else:
                     text = f"[{kind or 'message'}]"
+                ref = m.get("referral") or {}   # they came from a click-to-WhatsApp ad
                 if pid and sender:
                     out.append({"phone_number_id": pid, "from": sender, "name": names.get(sender, ""), "id": str(m.get("id") or ""),
-                                "text": text.strip(), "kind": kind})
+                                "text": text.strip(), "kind": kind, "ad_id": str(ref.get("source_id") or ""),
+                                "ad_name": str(ref.get("headline") or ""), "ad_url": str(ref.get("source_url") or "")})
     return out
 
 

@@ -79,7 +79,20 @@ def definitions(n: Niche) -> list[dict]:
                         "note": {"type": "string", "description": "What the team must do, in one sentence."},
                         "when": {"type": "string", "description": "Optional: when they want the call, in their words."}},
          "required": ["name", "phone", "note"]},
-    ]
+        {"name": "send_payment_link", "waiting": "A short line that you are getting the payment link.",
+         "description": "Get the business's online payment link, to pay a deposit or a booking. Use it only when the customer asks to pay or a deposit is needed.",
+         "properties": {"phone": PHONE}, "required": []},
+    ] + ([
+        {"name": "check_rental", "waiting": "A short line that you are checking which cars are free.",
+         "description": "For renting a car: check if a car is free between two dates, with the price. Call it before offering a rental.",
+         "properties": {"car": {"type": "string", "description": "The car they want, or empty to list what is free."},
+                        "from_day": DAY, "to_day": DAY}, "required": ["from_day", "to_day"]},
+        {"name": "book_rental", "waiting": "A short line that you are booking the car.",
+         "description": "Book a rental car for a range of days. Only after check_rental said it is free and the customer clearly said yes.",
+         "properties": {"name": {"type": "string", "description": "The customer's full name."}, "phone": PHONE,
+                        "car": {"type": "string", "description": "The car, as check_rental named it."}, "from_day": DAY, "to_day": DAY},
+         "required": ["name", "phone", "car", "from_day", "to_day"]},
+    ] if n.key == "cars" else [])
 
 
 def _s(args: dict, key: str) -> str:
@@ -185,7 +198,47 @@ def callback(db: Session, ctx: Ctx, args: dict) -> dict:
     return {"ok": True, "say": "The team will call them back."}
 
 
+def payment(db: Session, ctx: Ctx, args: dict) -> dict:
+    from . import automation
+    from .models import Appointment
+
+    link = automation.get(ctx.company)["payment_link"]
+    if not link:
+        return {"ok": False, "problem": "There is no online payment. Say the team will arrange the payment, and note it with request_callback."}
+    contact = crm.find_contact(db, ctx.company, _phone(ctx, args))
+    if contact:
+        today = schedule.now(ctx.company).date()
+        row = db.scalar(select(Appointment).where(Appointment.contact_id == contact.id, Appointment.status == "booked", Appointment.day >= today)
+                        .order_by(Appointment.day))
+        if row is not None and not row.deposit_status:
+            row.deposit_status = "requested"
+        crm.log(db, ctx.company.id, contact.id, "note", "The payment link was given.")
+    if ctx.channel == "call":
+        if contact:
+            sent, _ = automation.reach(db, ctx.company, contact, f"Here is the payment link for {ctx.company.name}: {link}")
+            if sent:
+                return {"ok": True, "say": "Sent the payment link to their WhatsApp."}
+        return {"ok": False, "problem": "I could not send the link by message. Say the team will send it shortly, and note it with request_callback."}
+    return {"ok": True, "link": link, "say": "Give them this link to pay."}
+
+
+def rental_check(db: Session, ctx: Ctx, args: dict) -> dict:
+    return schedule.check_rental(db, ctx.company, _s(args, "car"), _s(args, "from_day"), _s(args, "to_day"))
+
+
+def rental_book(db: Session, ctx: Ctx, args: dict) -> dict:
+    phone = _phone(ctx, args)
+    out = schedule.book_rental(db, ctx.company, name=_s(args, "name"), phone=phone, car=_s(args, "car"), from_day=_s(args, "from_day"),
+                               to_day=_s(args, "to_day"), source=ctx.channel, call_id=ctx.call_id)
+    if out.get("ok"):
+        _seen(ctx, db, phone)
+    return out
+
+
 RUN = {
+    "send_payment_link": payment,
+    "check_rental": rental_check,
+    "book_rental": rental_book,
     "search_items": search_items,
     "check_availability": check,
     "book": book,

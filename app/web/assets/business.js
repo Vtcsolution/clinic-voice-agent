@@ -9,6 +9,23 @@ const TOOL_WORDS = {
   save_lead: "Noting your details", request_callback: "Passing it to the team",
 };
 let cfg = null, call = null;
+const AR = {
+  "Start the call": "ابدأ المكالمة", "End the call": "أنهِ المكالمة", "Call ended. Thank you.": "انتهت المكالمة. شكراً لك.",
+  "Connecting... allow the microphone if your browser asks.": "جارٍ الاتصال... اسمح باستخدام الميكروفون إذا طلب المتصفح.",
+  "You are on the call. Just talk.": "أنت الآن في المكالمة. تحدث فقط.", "Ready when you are.": "جاهز متى أردت.",
+  "The phone agent is not switched on yet. The chat works.": "المساعد الهاتفي غير مفعّل بعد. المحادثة تعمل.",
+  "Write a message": "اكتب رسالة", "Send": "إرسال", "Open": "ساعات العمل", "is writing...": "يكتب...", "Things to try": "جرّب أن تسأل",
+  "on the phone": "على الهاتف", "in chat": "في المحادثة", "Talks in your browser. No phone needed.": "يتحدث من المتصفح. لا حاجة لهاتف.",
+  "The same assistant you would meet on WhatsApp.": "نفس المساعد الذي تجده على واتساب.",
+  "Call or chat any time.": "اتصل أو راسلنا في أي وقت.",
+  "answers questions, books you in, and passes everything to the team.": "يجيب عن الأسئلة ويحجز لك وينقل كل شيء إلى الفريق.",
+};
+let lang = new URLSearchParams(location.search).get("lang") || localStorage.getItem("lang") || "en";
+const tr = (t) => (lang === "ar" && AR[t]) || t;
+document.documentElement.lang = lang;
+document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
+$("language").textContent = lang === "ar" ? "English" : "العربية";
+$("language").addEventListener("click", () => { localStorage.setItem("lang", lang === "ar" ? "en" : "ar"); const u = new URL(location.href); u.searchParams.delete("lang"); location.href = u; });
 
 function line(where, cls, text) {
   const p = document.createElement("p");
@@ -20,8 +37,8 @@ function line(where, cls, text) {
 
 // ---------------------------------------------------------------- the call
 const button = $("call"), state = $("state"), lines = $("lines"), phone = $("phone");
-function say(text, bad = false) { state.textContent = text; state.classList.toggle("bad", bad); }
-function live(on) { phone.classList.toggle("live", on); button.textContent = on ? "End the call" : "Start the call"; button.classList.toggle("end", on); }
+function say(text, bad = false) { state.textContent = tr(text); state.classList.toggle("bad", bad); }
+function live(on) { phone.classList.toggle("live", on); button.textContent = tr(on ? "End the call" : "Start the call"); button.classList.toggle("end", on); }
 function draw(items) {
   const keep = (items || []).filter((i) => ((i.role === "agent" || i.role === "user") && i.content) || (i.role === "tool_call_invocation" && TOOL_WORDS[i.name]));
   if (!keep.length) return;
@@ -72,7 +89,7 @@ function show(list) {
   }
 }
 async function startChat() {
-  const r = await fetch(`/chat/${cfg.chat_key}/start`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ visitor }) });
+  const r = await fetch(`/chat/${cfg.chat_key}/start`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ visitor, lang }) });
   const d = await r.json();
   visitor = d.visitor;
   localStorage.setItem(store, visitor);
@@ -87,7 +104,7 @@ form.addEventListener("submit", async (e) => {
   line(msgs, "user", t);
   const typing = document.createElement("p");
   typing.className = "line tool";
-  typing.textContent = `${cfg.agent} is writing...`;
+  typing.textContent = `${cfg.agent} ${tr("is writing...")}`;
   msgs.append(typing);
   msgs.scrollTop = msgs.scrollHeight;
   try {
@@ -119,7 +136,20 @@ try {
   $("name").textContent = cfg.name;
   $("tag").textContent = cfg.is_demo ? "Demo" : cfg.niche_label;
   document.querySelectorAll("[data-agent]").forEach((el) => (el.textContent = cfg.agent));
-  $("hours").textContent = `Open: ${cfg.hours}`;
+  $("hours").textContent = `${tr("Open")}: ${cfg.hours}`;
+  if (lang === "ar") {
+    button.textContent = tr("Start the call");
+    text.placeholder = tr("Write a message");
+    form.querySelector("button").textContent = tr("Send");
+    $("lede").replaceChildren(`${tr("Call or chat any time.")} ${cfg.agent} ${tr("answers questions, books you in, and passes everything to the team.")}`);
+    const who = document.querySelectorAll(".who div");
+    who[0].replaceChildren(Object.assign(document.createElement("b"), { textContent: `${cfg.agent}، ${tr("on the phone")}` }),
+      Object.assign(document.createElement("span"), { className: "muted small", textContent: tr("Talks in your browser. No phone needed.") }));
+    who[1].replaceChildren(Object.assign(document.createElement("b"), { textContent: `${cfg.agent}، ${tr("in chat")}` }),
+      Object.assign(document.createElement("span"), { className: "muted small", textContent: tr("The same assistant you would meet on WhatsApp.") }));
+    const tries = document.querySelector("#tries h2");
+    if (tries) tries.textContent = tr("Things to try");
+  }
   $("foot").textContent = cfg.is_demo ? `A demo of AI agents by ${cfg.brand}. Sample business data. Please do not share private details.` : `AI agents by ${cfg.brand}.`;
   if (cfg.demo_lines?.length) {
     $("tries").hidden = false;

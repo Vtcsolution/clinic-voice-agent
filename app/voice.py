@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import crm, prompts, schedule
+from . import crm, plans, prompts, schedule
 from .config import settings
 from .db import session
 from .models import Appointment, Call, Company, Contact, Setting
@@ -174,6 +174,7 @@ def record(db: Session, company: Company, event: str, call: dict) -> None:
     row.from_number = call.get("from_number") or row.from_number
     row.to_number = call.get("to_number") or row.to_number
     row.started_at = _iso(call.get("start_timestamp")) or row.started_at
+    first_end = event == "call_ended" and row.ended_at is None
     if event in {"call_ended", "call_analyzed"}:
         start, end = call.get("start_timestamp"), call.get("end_timestamp")
         row.ended_at = _iso(end) or row.ended_at
@@ -182,6 +183,8 @@ def record(db: Session, company: Company, event: str, call: dict) -> None:
         row.ended_because = call.get("disconnection_reason") or row.ended_because
         row.transcript = call.get("transcript") or row.transcript
         row.recording_url = call.get("recording_url") or row.recording_url
+    if first_end:
+        _missed(db, company, row)
     if event != "call_analyzed":
         return
     a = call.get("call_analysis") or {}
@@ -196,6 +199,24 @@ def record(db: Session, company: Company, event: str, call: dict) -> None:
     row.booked = bool(mine.get("booked")) or row.booked
     row.next_step = str(mine.get("next_step") or "")[:500] or row.next_step
     _to_crm(db, company, row)
+
+
+def _missed(db: Session, company: Company, row: Call) -> None:
+    """Nobody talked: they did not pick up our call, or hung up before saying anything. Write to them on WhatsApp."""
+    from . import automation
+
+    reason = (row.ended_because or "").lower()
+    if row.direction == "outbound" and (reason.startswith("dial_") or "voicemail" in reason):
+        contact = db.get(Contact, row.contact_id) if row.contact_id else None
+        if contact:
+            crm.log(db, company.id, contact.id, "call", "The AI called: no answer.")
+            automation.missed_call(db, company, contact, outbound=True)
+    elif row.direction == "inbound" and (row.duration_sec or 0) < 8 and not (row.transcript or "").strip():
+        phone = crm.phone_norm(row.from_number, company.country_code)
+        if phone:
+            contact = crm.upsert_contact(db, company, phone=phone, source="call")
+            row.contact_id = row.contact_id or contact.id
+            automation.missed_call(db, company, contact, outbound=False)
 
 
 def _to_crm(db: Session, company: Company, row: Call) -> None:
@@ -230,6 +251,8 @@ def call_problem(db: Session, company: Company, contact: Contact) -> str | None:
         return "The call agent is not connected yet (no voice key on the server)."
     if not agent_for(db, company):
         return "The call agent is not set up yet. An admin must run Set up voice agents."
+    if not plans.calls_ok(db, company):
+        return "This month's call minutes are used up. Upgrade the plan to keep calling."
     if not (company.voice_from_number or s.voice_from_number):
         return "No phone number to call from yet. Add one in Settings, Channels."
     if not contact.phone:
@@ -264,7 +287,7 @@ def web_call_config(db: Session, company: Company) -> dict:
     """What a browser needs to talk to this company's agent."""
     s = settings()
     agent = agent_for(db, company)
-    return {"ready": bool(s.retell_public_key and agent), "public_key": s.retell_public_key, "agent_id": agent,
+    return {"ready": bool(s.retell_public_key and agent and plans.calls_ok(db, company)), "public_key": s.retell_public_key, "agent_id": agent,
             "variables": prompts.voice_variables(company), "metadata": {"company_id": str(company.id)}}
 
 

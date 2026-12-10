@@ -54,10 +54,53 @@ def send_reminders() -> int:
     return sent
 
 
-async def forever() -> None:
-    while True:
+def run_automations() -> dict:
+    """Follow-ups to quiet leads, review questions, invitations back, and campaigns."""
+    from . import automation, campaigns
+
+    with session() as db:
+        out = {"followups": automation.run_followups(db)}
+    with session() as db:
+        out["reviews"] = automation.run_reviews(db)
+    with session() as db:
+        out["recalls"] = automation.run_recalls(db)
+    with session() as db:
+        out["campaign"] = campaigns.run(db)
+    return out
+
+
+def read_mailboxes() -> int:
+    """Portal lead emails: each business's leads mailbox, one at a time, a broken one never stops the others."""
+    from . import leads
+
+    made = 0
+    with session() as db:
+        ids = list(db.scalars(select(Company.id).where(Company.active.is_(True), Company.imap_host != "", Company.imap_user != "")))
+    for cid in ids:
         try:
-            await asyncio.to_thread(send_reminders)
-        except Exception:  # noqa: BLE001 - one bad minute must not stop the loop
-            log.exception("reminder round failed")
+            with session() as db:
+                made += leads.read_mailbox(db, db.get(Company, cid))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("mailbox of company %s could not be read: %s", cid, exc)
+    return made
+
+
+def weekly_reports() -> int:
+    from . import reports
+
+    with session() as db:
+        return reports.send_weekly(db)
+
+
+async def forever() -> None:
+    tick = 0
+    while True:
+        for every, job in ((1, send_reminders), (1, run_automations), (2, read_mailboxes), (10, weekly_reports)):
+            if tick % every:
+                continue
+            try:
+                await asyncio.to_thread(job)
+            except Exception:  # noqa: BLE001 - one bad round must not stop the loop
+                log.exception("%s failed", job.__name__)
+        tick += 1
         await asyncio.sleep(EVERY)

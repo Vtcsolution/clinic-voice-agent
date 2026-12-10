@@ -51,7 +51,7 @@ app = FastAPI(title="CRM", docs_url=None, redoc_url=None, openapi_url=None, life
 @app.middleware("http")
 async def headers(request: Request, call_next):
     """The chat bubble runs on the businesses' own websites: only its endpoints may be called from there."""
-    open_to_all = request.url.path.startswith("/chat/")
+    open_to_all = request.url.path.startswith(("/chat/", "/leads/", "/demo/start"))
     if open_to_all and request.method == "OPTIONS":
         response = Response(status_code=204)
     else:

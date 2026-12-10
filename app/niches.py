@@ -238,7 +238,33 @@ CARS = Niche(
                 "I need a car for a week from Monday, what's cheapest?", "Do you take trade-ins?"],
 )
 
-NICHES: dict[str, Niche] = {n.key: n for n in (REAL_ESTATE, CLINIC, SALON, CARS)}
+SERVICES = Niche(
+    key="services", pitch="For any business that sells by enquiry: answers at once, qualifies the lead, books a meeting or a visit, and follows up until they decide.",
+    label="Other services", business="service company",
+    contact="Lead", contacts="Leads", booking="Meeting", bookings="Meetings",
+    item="Service", items="Services", resource="Consultant", resources="Consultants",
+    stages=_stages("new:New", "contacted:Contacted", "booked:Meeting booked", "quote:Proposal sent", "won:Won", "lost:Lost"),
+    contact_fields=[_f("company", "Their company"), _f("need", "What they need"), _f("budget", "Budget (AED)"), _f("timeline", "When they want to start")],
+    item_fields=[_f("includes", "What is included")],
+    hours=_hours(WEEK[:5], ("09:00", "18:00")), slot_minutes=30,
+    agent_job=("You answer enquiries for a service company in the UAE. You explain the services and prices from the list, "
+               "find out what the customer needs, and book a meeting or a call with the team."),
+    qualify="Learn, one question at a time: what they need, their company, their budget, and when they want to start.",
+    rules=("Only talk about services and prices that search_items returns. Never promise a result, a discount or a delivery date: "
+           "the team confirms those."),
+    hot="a meeting was booked, or they want to start soon with a clear budget",
+    sample_resources=["Zia"],
+    sample_items=[
+        {"title": "Starter plan", "price": 499, "price_note": "per month", "category": "Plans", "details": {"includes": "AI chat on WhatsApp and website, CRM, 1 user"}},
+        {"title": "Growth plan", "price": 999, "price_note": "per month", "category": "Plans", "details": {"includes": "AI call agent, WhatsApp, website chat, CRM, 5 users"}},
+        {"title": "Free demo call", "price": 0, "category": "Meetings", "minutes": 30, "details": {"includes": "A walk through your own demo"}},
+    ],
+    sample_contacts=[],
+    sample_knowledge="We set up AI call and chat agents and a CRM for UAE businesses. A free demo is made for each business before they pay.",
+    demo_lines=["What does it cost?", "Can I book a demo call tomorrow?"],
+)
+
+NICHES: dict[str, Niche] = {n.key: n for n in (REAL_ESTATE, CLINIC, SALON, CARS, SERVICES)}
 
 
 def niche(key: str) -> Niche:

@@ -26,7 +26,7 @@
           <li>AI chat agent on WhatsApp and your website: answers prices and questions from your own list, books, and never makes things up.</li>
           <li>A CRM built for your trade: pipeline, follow-ups, reminders, team, all fed by the agents.</li>
         </ul>
-        <a class="btn primary big" id="ask" href="/login">Get a free demo for your business</a>
+        <a class="btn primary big" id="ask" href="/demo">Get a free demo for your business</a>
       </div>
       <div class="card">
         <b>What a lead looks like after the AI talks to them</b>
@@ -39,7 +39,7 @@
     <div class="niches" id="niches"></div>
     <h2 class="section-title">How it starts</h2>
     <div class="steps">
-      <div class="card"><b>1. Your demo in a day</b><span class="soft">We set the agents up with your name, services and prices. You talk to them before you pay anything.</span></div>
+      <div class="card"><b>1. Your demo in a minute</b><span class="soft">The agents are set up with your name, services and prices. You talk to them before you pay anything.</span></div>
       <div class="card"><b>2. Connect your channels</b><span class="soft">Your WhatsApp Business number, a chat bubble for your website, and a phone line for the call agent.</span></div>
       <div class="card"><b>3. Leads arrive sorted</b><span class="soft">Hot, follow up or cold, with a summary and the next step, in a dashboard your whole team shares.</span></div>
     </div>
@@ -48,7 +48,6 @@
   <script type="module">
     const d = await (await fetch("/api/public/niches")).json();
     document.getElementById("brand").textContent = d.brand;
-    if (d.contact_email) document.getElementById("ask").href = `mailto:${d.contact_email}?subject=${encodeURIComponent("Free AI agents demo")}`;
     document.title = `${d.brand}: AI receptionist and CRM for UAE businesses`;
     document.getElementById("niches").replaceChildren(...d.niches.map((n) => {
       const c = document.createElement("div");

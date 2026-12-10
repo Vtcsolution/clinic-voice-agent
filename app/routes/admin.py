@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import demo, voice
+from .. import demo, plans, reports, voice
 from ..config import settings
 from ..deps import AS_COMPANY, Me, db_session, no_cross_site, platform_admin
 from ..models import Call, Company, Contact, Conversation, MagicLink, User
@@ -29,9 +29,11 @@ def companies(me: Me = Depends(platform_admin), db: Session = Depends(db_session
         opened[uid] = max(opened.get(uid, 0), link.opened)
     return {
         "niches": [{"key": n.key, "label": n.label} for n in NICHES.values()],
+        "plans": [{"key": k, "label": plans.PLANS[k]["label"], "price": plans.PLANS[k]["price"]} for k in ("trial", *plans.PAID)],
         "companies": [{
             "id": c.id, "name": c.name, "slug": c.slug, "niche": NICHES[c.niche].label if c.niche in NICHES else c.niche, "city": c.city,
-            "is_demo": c.is_demo, "active": c.active, "prospect_email": c.prospect_email, "created_at": iso(c.created_at),
+            "is_demo": c.is_demo, "active": c.active, "plan": plans.plan_key(c), "plan_set": c.plan,
+            "paid_until": c.paid_until.isoformat() if c.paid_until else None, "prospect_email": c.prospect_email, "created_at": iso(c.created_at),
             "owner": owners[c.id].email if c.id in owners else "", "demo_opened": opened.get(owners[c.id].id, 0) if c.id in owners else 0,
             "contacts": contacts.get(c.id, 0), "calls": calls.get(c.id, 0), "chats": chats.get(c.id, 0),
             "page": f"{settings().public_base_url}/c/{c.slug}",
@@ -50,6 +52,7 @@ class CompanyIn(BaseModel):
     owner_email: str = Field(default="", max_length=200)
     owner_name: str = Field(default="", max_length=120)
     demo: bool = True
+    read_site: bool = False
 
 
 @router.post("/companies")
@@ -64,11 +67,20 @@ def add_company(body: CompanyIn, me: Me = Depends(platform_admin), db: Session =
                             website=body.website, agent_name=body.agent_name, is_demo=body.demo, prospect_email=email)
     if body.demo:
         demo.seed(db, c)
+    read = None
+    if body.read_site and body.website.strip():
+        from .. import site_import
+
+        try:
+            with db.begin_nested():
+                read = site_import.read_into(db, c, body.website.strip())
+        except Exception as exc:  # noqa: BLE001  the demo is still made, with sample data
+            read = {"error": str(exc)[:200]}
     login = email or f"demo-{c.slug}@{c.slug}.demo"
     u = demo.add_user(db, c, login, body.owner_name or "Owner", "owner")
     token = demo.magic_link(db, u, "demo" if body.demo else "invite", days=demo.DEMO_DAYS if body.demo else 7)
     base = settings().public_base_url
-    return {"ok": True, "id": c.id, "link": f"{base}/go/{token}", "page": f"{base}/c/{c.slug}"}
+    return {"ok": True, "id": c.id, "link": f"{base}/go/{token}", "page": f"{base}/c/{c.slug}", "site": read}
 
 
 @router.post("/companies/{company_id}/link")
@@ -101,6 +113,31 @@ def make_real(company_id: int, me: Me = Depends(platform_admin), db: Session = D
     if c is None:
         raise HTTPException(status_code=404, detail="Not found.")
     c.is_demo = False
+    return {"ok": True}
+
+
+class PlanIn(BaseModel):
+    plan: str
+    paid_until: str = ""
+
+
+@router.post("/companies/{company_id}/plan")
+def set_plan(company_id: int, body: PlanIn, me: Me = Depends(platform_admin), db: Session = Depends(db_session)) -> dict:
+    """After they pay: the plan and the day it is paid until."""
+    from datetime import date
+
+    c = db.get(Company, company_id)
+    if c is None:
+        raise HTTPException(status_code=404, detail="Not found.")
+    if body.plan not in ("trial", *plans.PAID):
+        raise HTTPException(status_code=422, detail="Unknown plan.")
+    try:
+        until = date.fromisoformat(body.paid_until) if body.paid_until else None
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="The date must look like 2027-01-31.") from exc
+    c.plan, c.paid_until = body.plan, until
+    if body.plan in plans.PAID:
+        c.is_demo = False
     return {"ok": True}
 
 
@@ -142,10 +179,13 @@ def platform(me: Me = Depends(platform_admin), db: Session = Depends(db_session)
             {"name": "Chat AI key", "on": bool(s.anthropic_api_key)},
             {"name": "WhatsApp app secret", "on": bool(s.wa_app_secret)},
             {"name": "WhatsApp verify token", "on": bool(s.wa_verify_token)},
+            {"name": "Email sending (weekly reports)", "on": reports.mail_ready()},
+            {"name": "Payment links for plans", "on": any(s.pay_links.values())},
         ],
         "voice_agents": [{"niche": n.label, "agent_id": voice.stored(db, voice.agent_key(n.key))} for n in NICHES.values()],
         "chat_model": s.chat_model, "voice_languages": s.voice_languages, "public_base_url": s.public_base_url,
-        "whatsapp_webhook": f"{s.public_base_url}/whatsapp/webhook",
+        "whatsapp_webhook": f"{s.public_base_url}/whatsapp/webhook", "meta_webhook": f"{s.public_base_url}/meta/webhook",
+        "demo_page": f"{s.public_base_url}/demo",
     }
 
 
