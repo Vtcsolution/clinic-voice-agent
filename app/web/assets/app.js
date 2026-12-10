@@ -181,6 +181,8 @@ function dialog(title, kids, onSubmit, okLabel = "Save") {
 
 // ---------------------------------------------------------------- shell
 
+const FOLDING = ["Grow", "Account"];
+
 function navItems() {
   const items = [];
   if (S.me.company) {
@@ -192,7 +194,7 @@ function navItems() {
       ["automation", "Automations", "bolt"],
       ["group", "Account"], ["team", "Team", "team"], ["settings", "Settings", "gear"], ["plan", "Plan", "card"]);
   }
-  if (S.me.user.role === "super") items.push(["group", "Platform"], ["admin", "Companies", "building"], ["find", "Find businesses", "target"], ["platform", "Connections", "plug"]);
+  if (S.me.user.role === "super") items.push(["group", "Platform"], ["start", "Start here", "star"], ["admin", "Companies", "building"], ["find", "Find businesses", "target"], ["platform", "Connections", "plug"]);
   return items;
 }
 
@@ -210,9 +212,27 @@ function drawShell() {
   $("public-page").textContent = tr("Open the AI agents page");
   $("language").textContent = lang() === "ar" ? "English" : "العربية";
   const nav = $("nav");
-  nav.replaceChildren(...navItems().map(([key, label, ic]) => key === "group"
-    ? h("div", { class: "group" }, label)
-    : h("a", { href: `#${key}`, "data-page": key }, icon(ic), h("span", {}, label), h("i", { class: "count", id: `n-${key}`, hidden: true }))));
+  // The everyday pages stay in view; "Grow" and "Account" fold away until they are needed.
+  const parts = [];
+  let fold = null;
+  for (const [key, label, ic] of navItems()) {
+    if (key === "group") {
+      const folds = FOLDING.includes(label);
+      const box = h("div", { class: "fold", "data-group": label, hidden: folds && localStorage.getItem(`nav:${label}`) !== "1" });
+      parts.push(folds
+        ? h("button", { type: "button", class: `group folds ${box.hidden ? "" : "open"}`, onclick: (e) => {
+          box.hidden = !box.hidden;
+          e.currentTarget.classList.toggle("open", !box.hidden);
+          localStorage.setItem(`nav:${label}`, box.hidden ? "0" : "1");
+        } }, h("span", {}, label), h("i", { class: "arrow" }))
+        : h("div", { class: "group" }, label), box);
+      fold = box;
+      continue;
+    }
+    const link = h("a", { href: `#${key}`, "data-page": key }, icon(ic), h("span", {}, label), h("i", { class: "count", id: `n-${key}`, hidden: true }));
+    if (fold) fold.append(link); else parts.push(link);
+  }
+  nav.replaceChildren(...parts);
   const bands = [];
   if (S.me.user.role === "super" && c) {
     bands.push(h("div", { class: "demo-band as-band" }, `You are looking at ${c.name} as the platform admin.`,
@@ -245,11 +265,13 @@ const PAGES = {};
 async function render() {
   clearInterval(S.poll);
   const [key, arg] = (location.hash.slice(1) || "").split("?")[0].split("/");
-  let page = PAGES[key] ? key : (S.me.company ? "overview" : "admin");
-  if (!S.me.company && !["admin", "platform", "find"].includes(page)) page = "admin";
-  if (page === "find" && S.me.user.role !== "super") page = "overview";
+  let page = PAGES[key] ? key : (S.me.company ? "overview" : "start");
+  if (!S.me.company && !["admin", "platform", "find", "start"].includes(page)) page = "start";
+  if (["find", "start"].includes(page) && S.me.user.role !== "super") page = "overview";
   if (page === "welcome") page = "overview";
   document.querySelectorAll("#nav a").forEach((a) => a.classList.toggle("on", a.dataset.page === (page === "contact" ? "contacts" : page)));
+  const here = document.querySelector("#nav a.on")?.closest(".fold");
+  if (here?.hidden) { here.hidden = false; here.previousElementSibling?.classList.add("open"); }
   const view = { title: "", sub: "", actions: [], body: [] };
   try {
     await PAGES[page](view, arg);
@@ -284,6 +306,7 @@ PAGES.overview = async (v) => {
       h("li", {}, "Every lead is marked hot, follow up or cold, with the next step as a follow-up."))) : null;
   v.body = [
     welcome,
+    setupPanel(o.setup || []),
     h("div", { class: "stats" },
       tile(st.new_week, `New ${w.contacts.toLowerCase()} this week`), tile(st.hot, "Hot right now"),
       tile(st.calls_week, "AI calls this week"), tile(st.bookings_week, `${w.bookings} this week`),
@@ -302,6 +325,37 @@ PAGES.overview = async (v) => {
         panel("Follow-ups to do", o.tasks.map((t) => taskRow(t)), ["All follow-ups", "#tasks"]))),
   ];
 };
+
+function stepRow(n, done, next, title, why, action) {
+  return h("div", { class: `step ${done ? "done" : ""} ${next ? "next" : ""}` },
+    h("span", { class: "num" }, done ? icon("check") : String(n)),
+    h("div", { class: "grow" }, h("div", { class: "t" }, title, next ? pill("Do this next", "brand") : null, done ? pill("Done", "ok") : null), h("div", { class: "s" }, why)),
+    action);
+}
+
+function progress(steps) {
+  const done = steps.filter((s) => s.done).length;
+  return h("div", { class: "progress" }, h("div", { class: "track" }, h("div", { class: "fill", style: `width:${(done / Math.max(1, steps.length)) * 100}%` })),
+    h("span", {}, `${done} of ${steps.length} done`));
+}
+
+function setupPanel(steps) {
+  const c = S.me.company, w = W(), hideKey = `setup-hidden:${c.id || c.slug}`;
+  if (!steps.length || steps.every((s) => s.done) || localStorage.getItem(hideKey) === "1") return null;
+  const text = {
+    talk: [`Talk to ${c.agent_name}, your AI agent`, "Open your AI agents page and try a call or a chat. It shows up here right after.", h("a", { class: "btn small", href: `/c/${c.slug}`, target: "_blank" }, "Open the page")],
+    items: [`Add your ${w.items.toLowerCase()}`, "The AI only offers and prices what is listed here.", h("a", { class: "btn small", href: "#items" }, "Add")],
+    hours: ["Set your opening hours", "The AI only books inside these hours.", h("a", { class: "btn small", href: "#settings" }, "Open Settings")],
+    knowledge: ["Tell the AI about your business", "Address, parking, payment, common questions: the AI answers from this.", h("a", { class: "btn small", href: "#settings" }, "Open Settings")],
+    whatsapp: ["Connect your WhatsApp number", "So the AI answers your WhatsApp messages too.", h("a", { class: "btn small", href: "#settings" }, "Open Settings")],
+    team: ["Invite your team", "Each person gets their own login.", h("a", { class: "btn small", href: "#team" }, "Invite")],
+  };
+  const next = steps.find((s) => !s.done);
+  return h("section", { class: "panel", style: "margin-bottom:16px" },
+    h("h2", {}, "Get set up", h("a", { href: "#", onclick: (e) => { e.preventDefault(); localStorage.setItem(hideKey, "1"); render(); } }, "Hide this")),
+    progress(steps),
+    h("div", { class: "steps" }, ...steps.filter((s) => text[s.key]).map((s, i) => stepRow(i + 1, s.done, s === next, text[s.key][0], text[s.key][1], s.done ? null : text[s.key][2]))));
+}
 
 function bookingRow(b) {
   return h("div", { class: `item ${b.contact_id ? "link" : ""}`, onclick: () => b.contact_id && (location.hash = `#contact/${b.contact_id}`) },
@@ -925,26 +979,77 @@ function sendDialog(name, link, page, isDemo = true) {
   ], null);
 }
 
+function connectionDialog(c, after) {
+  dialog(c.name, [
+    h("p", { class: "soft small", style: "margin:0" }, c.what),
+    h("p", { class: "soft small", style: "margin:0" }, c.where),
+    ...c.fields.map((f) => field(f.label, input(f.name, f.value || "", {
+      type: f.secret ? "password" : "text", autocomplete: "off", required: f.needed && !f.set,
+      placeholder: f.secret && f.set ? "Saved. Leave empty to keep it." : "",
+    }))),
+    h("p", { class: "muted small", style: "margin:0" }, "Kept encrypted on the server. A saved key is never shown again."),
+    c.typed_here ? h("a", { href: "#", class: "small", onclick: (e) => {
+      e.preventDefault();
+      if (!confirm(`Remove what was typed here for ${c.name}?`)) return;
+      $("dialog").close();
+      act(() => api(`/admin/connections/${c.key}`, "DELETE", {}), "Removed.");
+    } }, "Remove what I typed here") : null,
+  ], async (val) => {
+    const out = await api(`/admin/connections/${c.key}`, "PUT", { values: val });
+    flash(out.on ? `${c.name} is connected.` : "Saved. Some fields are still missing.");
+    await (after ? after() : render());
+  });
+}
+
+const setupVoice = () => act(async () => { const o = await api("/admin/voice/setup", "POST"); flash(o.done.join(", ")); });
+
 PAGES.platform = async (v) => {
   const d = await api("/admin/platform");
+  const on = d.connections.filter((c) => c.on).length;
   v.title = "Connections";
-  v.sub = "Keys live in the server's .env file. Only on or off is shown here.";
-  v.actions = [btn("Trademark records account", () => dialog("Trademark records account", [
-    h("p", { class: "soft small", style: "margin:0" }, "The free brand name check asks a trademark records service. Make a free account at markerapi.com (1,000 checks a month) and type its username and password here. Kept encrypted, never shown again."),
-    h("div", { class: "grid2" }, field("Username", input("username", "", { required: true, autocomplete: "off" })), field("Password", input("password", "", { type: "password", required: true, autocomplete: "off" }))),
-  ], async (val) => { await api("/admin/keys/trademark", "PUT", val); flash("Saved."); await render(); })), btn("Set up voice agents", () => act(async () => { const o = await api("/admin/voice/setup", "POST"); flash(o.done.join(", ")); }), "primary")];
-  v.body = [h("div", { class: "cols" },
-    panel("Keys", d.keys.map((k) => h("div", { class: "item" }, pill(k.on ? "On" : "Off", k.on ? "ok" : ""), h("div", { class: "grow" }, h("div", { class: "t" }, k.name))))),
-    h("div", { class: "stack" },
-      panel("Voice agents (one per niche)", d.voice_agents.map((a) => h("div", { class: "item" }, pill(a.agent_id ? "Ready" : "Not set up", a.agent_id ? "ok" : ""),
+  v.sub = `${on} of ${d.connections.length} connected. Press Add, paste the key, save. Nothing to change on the server.`;
+  v.actions = [btn("Set up voice agents", setupVoice, "primary")];
+  v.body = [
+    h("div", { class: "conns" }, ...d.connections.map((c) => h("div", { class: "card conn" },
+      h("div", { class: "t" }, h("b", {}, c.name), pill(c.on ? "Connected" : "Not connected", c.on ? "ok" : "")),
+      h("p", { class: "soft small" }, c.what),
+      btn(c.on ? "Change" : "Add", () => connectionDialog(c), c.on ? "small" : "small primary")))),
+    h("div", { class: "cols", style: "margin-top:16px" },
+      panel("Voice agents (one per business type)", d.voice_agents.map((a) => h("div", { class: "item" }, pill(a.agent_id ? "Ready" : "Not set up", a.agent_id ? "ok" : ""),
         h("div", { class: "grow" }, h("div", { class: "t" }, a.niche), h("div", { class: "m" }, a.agent_id))))),
-      panel("Details", [h("div", { class: "facts" },
-        h("div", { class: "kv" }, h("span", {}, "Chat model"), h("span", {}, d.chat_model)),
-        h("div", { class: "kv" }, h("span", {}, "Voice languages"), h("span", {}, d.voice_languages.join(", "))),
-        h("div", { class: "kv" }, h("span", {}, "Address"), h("span", {}, d.public_base_url || "not set")),
+      panel("Addresses to paste into Meta", [h("div", { class: "facts" },
+        h("div", { class: "kv" }, h("span", {}, "Your address"), h("span", {}, d.public_base_url || "not set")),
         h("div", { class: "kv" }, h("span", {}, "WhatsApp webhook"), h("span", { class: "small" }, d.whatsapp_webhook)),
         h("div", { class: "kv" }, h("span", {}, "Meta webhook (lead ads, Messenger, Instagram)"), h("span", { class: "small" }, d.meta_webhook)),
-        h("div", { class: "kv" }, h("span", {}, "Demo page for your ads"), h("a", { class: "small", href: d.demo_page, target: "_blank" }, d.demo_page)))])))];
+        h("div", { class: "kv" }, h("span", {}, "Demo page for your ads"), h("a", { class: "small", href: d.demo_page, target: "_blank" }, d.demo_page)),
+        h("div", { class: "kv" }, h("span", {}, "Chat model"), h("span", {}, d.chat_model)),
+        h("div", { class: "kv" }, h("span", {}, "Voice languages"), h("span", {}, d.voice_languages.join(", "))))])),
+  ];
+};
+
+// ---------------------------------------------------------------- start here
+
+PAGES.start = async (v) => {
+  const [st, d, co] = await Promise.all([api("/admin/start"), api("/admin/platform"), api("/admin/companies")]);
+  const conn = (key) => d.connections.find((c) => c.key === key);
+  const add = (key) => btn("Add the key", () => connectionDialog(conn(key)), "small primary");
+  const go = (label, hash) => h("a", { class: "btn small primary", href: hash }, label);
+  const text = {
+    chat: ["Add the AI chat key", "So the AI can answer website chat and messages.", () => add("chat")],
+    voice: ["Add the AI voice keys", "So the AI can answer and make phone calls.", () => add("voice")],
+    agents: ["Create the voice agents", "One press. It makes an AI caller for each business type.", () => btn("Create them", setupVoice, "small primary")],
+    demo: ["Make your first demo", "A ready dashboard with sample data and an AI agent, in a business's own name.", () => btn("Make a demo", () => companyDialog(co.niches, true), "small primary")],
+    talk: ["Talk to the AI agent", "In Companies press Open, then Try the AI agents. Speak or chat, then see it land in the dashboard.", () => go("Open Companies", "#admin")],
+    email: ["Connect email sending", "Needed to send your pitch to the businesses you find.", () => btn("Connect", () => connectionDialog(conn("email")), "small primary")],
+    find: ["Find businesses", "Pick a business type and a place. You get a list with phone, website and what they are missing.", () => go("Find businesses", "#find")],
+    pitch: ["Send your first pitch", "In Find businesses press Make demo on a business, then Email. One email each.", () => go("Open the list", "#find")],
+  };
+  const steps = st.steps.filter((s) => text[s.key]);
+  const next = steps.find((s) => !s.done);
+  v.title = "Start here";
+  v.sub = next ? "Do the steps from top to bottom. Each one has one button." : "All steps are done. Use the menu on the left.";
+  v.body = [h("section", { class: "panel" }, progress(steps),
+    h("div", { class: "steps" }, ...steps.map((s, i) => stepRow(i + 1, s.done, s === next, text[s.key][0], text[s.key][1], s.done ? null : text[s.key][2]()))))];
 };
 
 // ---------------------------------------------------------------- results

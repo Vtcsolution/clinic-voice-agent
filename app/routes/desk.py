@@ -105,6 +105,14 @@ def overview(me: Me = Depends(member), db: Session = Depends(db_session)) -> dic
                 Appointment.company_id == c.id, Appointment.created_at >= week, Appointment.source.in_(["call", "chat", "whatsapp"]))),
         },
         "pipeline": [{"key": s["key"], "label": s["label"], "count": per_stage.get(s["key"], 0), "value": value.get(s["key"]) or 0} for s in stages],
+        "setup": [
+            {"key": "talk", "done": bool(db.scalar(calls)) or bool(db.scalar(select(func.count()).select_from(Conversation).where(Conversation.company_id == c.id)))},
+            {"key": "items", "done": bool(db.scalar(select(func.count()).select_from(Item).where(Item.company_id == c.id)))},
+            {"key": "hours", "done": bool(c.hours)},
+            {"key": "knowledge", "done": bool((c.knowledge or "").strip())},
+            {"key": "whatsapp", "done": bool(c.wa_phone_number_id)},
+            {"key": "team", "done": (db.scalar(select(func.count()).select_from(User).where(User.company_id == c.id)) or 0) > 1},
+        ],
         "today": [schedule.as_row(a, contacts.get(a.contact_id)) for a in todays],
         "tasks": [task_out(t, names) for t in due],
         "activity": [{"kind": a.kind, "text": a.text, "contact_id": a.contact_id, "contact": names.get(a.contact_id or 0, ""), "at": iso(a.created_at)}

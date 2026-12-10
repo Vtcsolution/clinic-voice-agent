@@ -14,8 +14,12 @@ ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")
 
 
+# Values the platform admin typed into the panel (see keys.py). They win over .env.
+OVERRIDES: dict[str, str] = {}
+
+
 def _get(name: str, default: str = "") -> str:
-    return (os.environ.get(name) or default).strip()
+    return (OVERRIDES.get(name) or os.environ.get(name) or default).strip()
 
 
 @dataclass(frozen=True)

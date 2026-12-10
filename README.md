@@ -146,3 +146,10 @@ The check asks a trademark records service (markerapi.com: US records, a free ac
 MARKER_API_USERNAME and MARKER_API_PASSWORD. Without an account the visitor is told the result
 will be sent, and the team gets a follow-up to check by hand. It is a first look, never a legal
 opinion, and it does not cover similar-sounding names or Canadian records.
+
+## Easy to operate
+
+- **Start here** (platform admin): numbered steps from first key to first pitch. Each step has one button and ticks itself when done.
+- **Connections**: every key is typed into the panel (Add, paste, Save). It is kept encrypted in the database and works at once; nothing to edit on the server. A value typed here wins over the same name in `.env`.
+- **Get set up** (each business, on Overview): what is left to do, with a button for each.
+- The menu shows the everyday pages; Grow and Account fold away.

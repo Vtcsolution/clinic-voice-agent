@@ -13,7 +13,7 @@ from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 
-from . import jobs
+from . import jobs, keys
 from .config import settings
 from .db import session
 from .models import User
@@ -37,6 +37,8 @@ def make_admin() -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     make_admin()
+    with session() as db:
+        keys.load(db)
     task = asyncio.create_task(jobs.forever()) if settings().jobs_on else None
     yield
     if task:

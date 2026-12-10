@@ -223,3 +223,30 @@ h2.h, h3.h { font-size: 15px; margin: 18px 0 8px; }
 [dir="rtl"] .hero h1, [dir="rtl"] .intro h1 { letter-spacing: 0; line-height: 1.3; }
 [dir="rtl"] .tries ul, [dir="rtl"] ol { padding-left: 0; padding-right: 20px; }
 [dir="rtl"] .code { direction: ltr; text-align: left; }
+
+/* steps, connections, folding menu */
+.side button.group { display: flex; width: 100%; align-items: center; justify-content: space-between; background: none; border: 0; cursor: pointer; font-family: inherit; margin-top: 6px; }
+.side button.group:hover { color: #cfe3df; }
+.side .arrow { width: 7px; height: 7px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); transition: transform .15s; }
+.side button.group.open .arrow { transform: rotate(45deg); }
+.side .fold { display: grid; gap: 2px; }
+.side .fold[hidden] { display: none; }
+.progress { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; font-size: 13px; color: var(--soft, #5b6b76); }
+.progress .track { flex: 1; height: 8px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.progress .fill { height: 100%; background: var(--brand); border-radius: 999px; }
+.steps { display: grid; }
+.step { display: flex; gap: 14px; align-items: center; padding: 14px 6px; border-top: 1px solid var(--line); }
+.step .grow { flex: 1; min-width: 0; }
+.step .t { font-weight: 600; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.step .s { font-size: 13px; color: var(--soft, #5b6b76); margin-top: 2px; }
+.step .num { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; background: var(--line); color: var(--ink); }
+.step .num svg { width: 18px; height: 18px; }
+.step.done .num { background: var(--ok-tint); color: var(--ok); }
+.step.done .t { color: var(--soft, #5b6b76); font-weight: 500; }
+.step.next { background: var(--brand-tint); border-radius: 10px; border-top-color: transparent; padding: 14px 12px; }
+.step.next .num { background: var(--brand); color: #fff; }
+.conns { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+.conn { padding: 16px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.conn .t { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.conn p { margin: 0; flex: 1; }
+@media (max-width: 640px) { .step { flex-wrap: wrap; } }

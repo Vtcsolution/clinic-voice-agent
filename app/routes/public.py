@@ -4,7 +4,7 @@ its call agent, chat with its chat agent), and the website chat bubble's endpoin
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -41,7 +41,11 @@ def login_page() -> FileResponse:
 def app_page(request: Request):
     if not request.cookies.get(COOKIE):
         return RedirectResponse("/login", status_code=303)
-    return page("app.html")
+    # The script's address changes whenever the file does, so a browser never keeps an old copy after an update.
+    html = (WEB / "app.html").read_text(encoding="utf-8")
+    for name in ("app.js", "ui.css"):
+        html = html.replace(f"/static/{name}", f"/static/{name}?v={int((WEB / 'assets' / name).stat().st_mtime)}")
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/demo")
