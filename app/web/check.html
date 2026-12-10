@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Is your brand name at risk? Free 60-second check</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/ui.css">
+  <link rel="stylesheet" href="/static/site.css">
+  <style>
+    .risk { border-radius: 12px; padding: 16px 18px; display: grid; gap: 6px; }
+    .risk b { font-size: 20px; }
+    .risk.high { background: #fdecec; color: #8a1c1c; } .risk.medium { background: #fff7e6; color: #6b4d0b; }
+    .risk.low { background: #e8f6ef; color: #17603c; } .risk.unknown { background: var(--bg); }
+    .marks { display: grid; gap: 8px; margin: 4px 0; }
+    .marks div { border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; font-size: 14px; }
+    .marks small { display: block; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="top"><b id="name">Loading</b><span class="tag" id="tag">Free name check</span></header>
+    <section class="hero">
+      <div>
+        <h1>Is your brand name at risk?</h1>
+        <p class="lede">Type the name you sell under. In about 60 seconds you see whether a live trademark already stands in its way.</p>
+        <ul class="points">
+          <li>Checked against live US trademark records.</li>
+          <li>You see the marks that are the same or close, and who owns them.</li>
+          <li>Free. No card. A first look, not a legal opinion.</li>
+        </ul>
+        <p class="soft small" id="why">A name you cannot protect can be taken from you after you have built the business on it.</p>
+      </div>
+      <form class="card demo-form" id="form">
+        <b>Check my name</b>
+        <label class="f">Brand name<input name="brand" required minlength="2" maxlength="80" placeholder="e.g. Northwind Coffee"></label>
+        <label class="f">What do you sell under it?<input name="industry" maxlength="120" placeholder="e.g. coffee and a cafe"></label>
+        <label class="f">Your name<input name="name" required minlength="2" maxlength="120" autocomplete="name"></label>
+        <label class="f">Email, to send you the result<input name="email" type="email" required maxlength="200" autocomplete="email"></label>
+        <label class="f">Phone (optional)<input name="phone" maxlength="30" inputmode="tel" autocomplete="tel"></label>
+        <input name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;height:0;width:0;opacity:0">
+        <button class="btn primary big" type="submit" id="go">Check my name</button>
+        <p class="state" id="state"></p>
+      </form>
+      <div class="card demo-form" id="done" hidden>
+        <div class="risk" id="risk"><b id="level"></b><span id="words"></span></div>
+        <div class="marks" id="marks"></div>
+        <a class="btn primary big" id="talk">Talk to us about this name, free</a>
+        <button class="btn" type="button" id="again">Check another name</button>
+        <p class="soft small">A first look at US records, not a legal opinion. A full search also covers similar-sounding names and Canada.</p>
+      </div>
+    </section>
+    <footer class="foot small muted" id="foot"></footer>
+  </div>
+  <script type="module">
+    const $ = (id) => document.getElementById(id);
+    const slug = location.pathname.split("/").filter(Boolean)[1] || "";
+    const LEVEL = { high: "High risk", medium: "Needs a closer look", low: "No direct match found", unknown: "We are checking" };
+    let cfg;
+    try {
+      const r = await fetch(`/api/public/business/${encodeURIComponent(slug)}`);
+      if (!r.ok) throw new Error("This page does not exist.");
+      cfg = await r.json();
+      $("name").textContent = cfg.name;
+      $("tag").textContent = cfg.is_demo ? "Demo" : "Free name check";
+      $("talk").href = `/c/${slug}`;
+      $("foot").textContent = cfg.is_demo ? `A demo made for ${cfg.name} by ${cfg.brand}.` : cfg.name;
+      document.title = `${cfg.name}: is your brand name at risk?`;
+    } catch (e) {
+      $("state").className = "state bad";
+      $("state").textContent = e.message;
+      $("go").disabled = true;
+    }
+    $("again").addEventListener("click", () => { $("done").hidden = true; $("form").hidden = false; $("form").brand.value = ""; $("form").brand.focus(); });
+    $("form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const body = Object.fromEntries(new FormData(e.target).entries());
+      body.ad = new URLSearchParams(location.search).get("utm_campaign") || "";
+      $("go").disabled = true;
+      $("state").className = "state";
+      $("state").textContent = "Checking the trademark records...";
+      try {
+        const r = await fetch(`/check/${cfg.chat_key}/run`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        const out = await r.json();
+        if (!r.ok) throw new Error(typeof out.detail === "string" ? out.detail : "Please check the form and try again.");
+        $("risk").className = `risk ${out.risk}`;
+        $("level").textContent = `${out.name}: ${LEVEL[out.risk]}`;
+        $("words").textContent = out.words;
+        $("marks").replaceChildren(...out.matches.map((m) => {
+          const d = document.createElement("div");
+          const b = document.createElement("b"), s = document.createElement("small");
+          b.textContent = `${m.mark}${m.same ? "  (the same name)" : ""}`;
+          s.textContent = [m.owner, m.description].filter(Boolean).join("  |  ");
+          d.append(b, s);
+          return d;
+        }));
+        $("form").hidden = true;
+        $("done").hidden = false;
+        $("state").textContent = "";
+      } catch (err) {
+        $("state").className = "state bad";
+        $("state").textContent = err.message;
+      }
+      $("go").disabled = false;
+    });
+  </script>
+</body>
+</html>

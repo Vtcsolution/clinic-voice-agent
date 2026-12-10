@@ -181,12 +181,33 @@ def platform(me: Me = Depends(platform_admin), db: Session = Depends(db_session)
             {"name": "WhatsApp verify token", "on": bool(s.wa_verify_token)},
             {"name": "Email sending (weekly reports)", "on": reports.mail_ready()},
             {"name": "Payment links for plans", "on": any(s.pay_links.values())},
+            {"name": "Trademark records account (free name check)", "on": _tm_ready(db)},
         ],
         "voice_agents": [{"niche": n.label, "agent_id": voice.stored(db, voice.agent_key(n.key))} for n in NICHES.values()],
         "chat_model": s.chat_model, "voice_languages": s.voice_languages, "public_base_url": s.public_base_url,
         "whatsapp_webhook": f"{s.public_base_url}/whatsapp/webhook", "meta_webhook": f"{s.public_base_url}/meta/webhook",
         "demo_page": f"{s.public_base_url}/demo",
     }
+
+
+def _tm_ready(db: Session) -> bool:
+    from .. import trademark
+
+    return trademark.ready(db)
+
+
+class RecordsIn(BaseModel):
+    username: str = Field(min_length=2, max_length=200)
+    password: str = Field(min_length=2, max_length=200)
+
+
+@router.put("/keys/trademark")
+def save_trademark_account(body: RecordsIn, me: Me = Depends(platform_admin), db: Session = Depends(db_session)) -> dict:
+    """The trademark records account behind the free name check. Kept encrypted, never shown back."""
+    from .. import trademark
+
+    trademark.set_account(db, body.username, body.password)
+    return {"ok": True}
 
 
 @router.post("/voice/setup")

@@ -79,7 +79,7 @@ def me(who: Me = Depends(current)) -> dict:
         "user": {"id": who.user.id, "name": who.user.name, "email": who.user.email, "role": who.user.role,
                  "has_password": bool(who.user.password_hash)},
         "company": None if c is None else {
-            "id": c.id, "name": c.name, "slug": c.slug, "niche": c.niche, "niche_label": n.label, "is_demo": c.is_demo,
+            "id": c.id, "name": c.name, "slug": c.slug, "niche": c.niche, "niche_label": n.label, "name_check": n.name_check, "is_demo": c.is_demo,
             "currency": c.currency, "agent_name": c.agent_name,
             "words": {"contact": n.contact, "contacts": n.contacts, "booking": n.booking, "bookings": n.bookings,
                       "item": n.item, "items": n.items, "resource": n.resource, "resources": n.resources},

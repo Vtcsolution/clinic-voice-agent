@@ -35,6 +35,10 @@ class Niche:
     sample_knowledge: str = ""
     demo_lines: list[str] = field(default_factory=list)   # things to say to the agent in a demo
     pitch: str = ""            # one line for the landing page
+    currency: str = "AED"
+    country_code: str = "971"
+    timezone: str = "Asia/Dubai"
+    name_check: bool = False   # has the free "is your brand name at risk?" page
 
 
 def _stages(*pairs: str) -> list[dict]:
@@ -264,7 +268,52 @@ SERVICES = Niche(
     demo_lines=["What does it cost?", "Can I book a demo call tomorrow?"],
 )
 
-NICHES: dict[str, Niche] = {n.key: n for n in (REAL_ESTATE, CLINIC, SALON, CARS, SERVICES)}
+TRADEMARK = Niche(
+    key="trademark", pitch="A free brand name check brings founders in; the AI answers their questions at once, books the consultation, and follows up until they register.",
+    label="Trademark and legal services", business="trademark registration firm",
+    contact="Lead", contacts="Leads", booking="Consultation", bookings="Consultations",
+    item="Service", items="Services", resource="Advisor", resources="Advisors",
+    stages=_stages("new:New", "checked:Name checked", "booked:Call booked", "quote:Proposal sent", "won:Client", "lost:Lost"),
+    contact_fields=[_f("brand", "Brand name"), _f("risk", "Name check result"), _f("industry", "What they sell"),
+                    _f("countries", "Countries", "US, Canada, both"), _f("stage", "Business stage", "idea, launched, selling")],
+    item_fields=[_f("includes", "What is included"), _f("countries", "Countries")],
+    hours=_hours(WEEK[:5], ("09:00", "17:00")), slot_minutes=30,
+    currency="USD", country_code="1", timezone="America/Vancouver", name_check=True,
+    agent_job=("You answer enquiries for a firm that registers trademarks in the US and Canada for a flat fee. You explain in plain words "
+               "what a trademark protects, the services and prices from the list, and you book a free consultation with an advisor."),
+    qualify=("Learn, one question at a time: the brand name, what they sell under it, whether they already sell, "
+             "and which countries they need (US, Canada or both)."),
+    rules=("You are not a lawyer and you never give a legal opinion: never say a name is safe, available or certain to be registered, "
+           "and never say someone is infringing. Say that the advisor will assess it. Only quote prices that search_items returns; "
+           "government fees are extra and the advisor confirms them."),
+    hot="a consultation was booked, or they already sell under the name and want to file soon",
+    sample_resources=["Strategy advisor"],
+    sample_items=[
+        {"title": "Free consultation", "price": 0, "category": "Calls", "minutes": 30, "details": {"includes": "A call with a strategy advisor about your brand name"}},
+        {"title": "Trademark search and assessment", "price": 199, "category": "Search", "details": {"includes": "One registrability check-up of one name", "countries": "US or Canada"}},
+        {"title": "Trademark registration package", "price": 995, "price_note": "from", "category": "Registration",
+         "details": {"includes": "Unlimited check-ups, filing and follow-through to registration. Government fees are extra.", "countries": "US or Canada"}},
+    ],
+    sample_contacts=[
+        {"name": "Megan Carter", "phone": "+1 415 555 0141", "stage": "booked", "lead_status": "hot", "source": "form", "value": 995,
+         "interest": "Name check: Northwind Coffee, high risk", "details": {"brand": "Northwind Coffee", "risk": "high", "industry": "coffee roaster", "countries": "US", "stage": "selling"}},
+        {"name": "Daniel Roy", "phone": "+1 604 555 0142", "stage": "checked", "lead_status": "follow_up", "source": "ad", "value": 995,
+         "interest": "Name check: Lumen Fitness, needs a closer look", "details": {"brand": "Lumen Fitness", "risk": "medium", "industry": "fitness app", "countries": "both", "stage": "launched"}},
+        {"name": "Priya Shah", "phone": "+1 647 555 0143", "stage": "new", "lead_status": "follow_up", "source": "chat", "value": 199,
+         "interest": "Asked what a search costs", "details": {"brand": "Saffron and Stone", "industry": "jewellery", "countries": "Canada", "stage": "idea"}},
+        {"name": "Tom Becker", "phone": "+1 512 555 0144", "stage": "won", "lead_status": "hot", "source": "form", "value": 995,
+         "interest": "Registration package for Becker Tools", "details": {"brand": "Becker Tools", "risk": "low", "industry": "hand tools", "countries": "US", "stage": "selling"}},
+    ],
+    sample_knowledge=("We register trademarks in the United States and Canada for a flat fee.\n"
+                      "A trademark protects a brand name, logo or slogan for the goods and services it is used with.\n"
+                      "Government filing fees are separate from our fee and depend on the country and the number of classes.\n"
+                      "The first step is a free consultation, or a search and assessment of the name.\n"
+                      "Registration usually takes many months because the trademark office examines every application."),
+    demo_lines=["I checked my name and it says high risk. What does that mean?", "How much is it to register in the US and Canada?",
+                "Can I talk to someone tomorrow morning?"],
+)
+
+NICHES: dict[str, Niche] = {n.key: n for n in (REAL_ESTATE, CLINIC, SALON, CARS, TRADEMARK, SERVICES)}
 
 
 def niche(key: str) -> Niche:

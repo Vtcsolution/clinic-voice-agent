@@ -203,6 +203,8 @@ function drawShell() {
   $("niche").textContent = c ? c.niche_label : "Platform admin";
   $("public-page").hidden = !c;
   if (c) $("public-page").href = `/c/${c.slug}`;
+  $("check-page").hidden = !c?.name_check;
+  if (c) $("check-page").href = `/check/${c.slug}`;
   $("password").textContent = tr(S.me.user.has_password ? "Change password" : "Set a password");
   $("logout").textContent = tr("Sign out");
   $("public-page").textContent = tr("Open the AI agents page");
@@ -927,7 +929,10 @@ PAGES.platform = async (v) => {
   const d = await api("/admin/platform");
   v.title = "Connections";
   v.sub = "Keys live in the server's .env file. Only on or off is shown here.";
-  v.actions = [btn("Set up voice agents", () => act(async () => { const o = await api("/admin/voice/setup", "POST"); flash(o.done.join(", ")); }), "primary")];
+  v.actions = [btn("Trademark records account", () => dialog("Trademark records account", [
+    h("p", { class: "soft small", style: "margin:0" }, "The free brand name check asks a trademark records service. Make a free account at markerapi.com (1,000 checks a month) and type its username and password here. Kept encrypted, never shown again."),
+    h("div", { class: "grid2" }, field("Username", input("username", "", { required: true, autocomplete: "off" })), field("Password", input("password", "", { type: "password", required: true, autocomplete: "off" }))),
+  ], async (val) => { await api("/admin/keys/trademark", "PUT", val); flash("Saved."); await render(); })), btn("Set up voice agents", () => act(async () => { const o = await api("/admin/voice/setup", "POST"); flash(o.done.join(", ")); }), "primary")];
   v.body = [h("div", { class: "cols" },
     panel("Keys", d.keys.map((k) => h("div", { class: "item" }, pill(k.on ? "On" : "Off", k.on ? "ok" : ""), h("div", { class: "grow" }, h("div", { class: "t" }, k.name))))),
     h("div", { class: "stack" },

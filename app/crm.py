@@ -7,7 +7,7 @@ person shows as one contact with one history, whichever way they reached the bus
 import re
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .models import Activity, Company, Contact, Task, utcnow
@@ -48,11 +48,22 @@ def find_contact(db: Session, company: Company, phone: str) -> Contact | None:
     return db.scalar(select(Contact).where(Contact.company_id == company.id, Contact.phone == p))
 
 
+def find_by_email(db: Session, company: Company, email: str) -> Contact | None:
+    e = (email or "").strip().lower()
+    if "@" not in e:
+        return None
+    return db.scalar(select(Contact).where(Contact.company_id == company.id, func.lower(Contact.email) == e).order_by(Contact.id))
+
+
 def upsert_contact(db: Session, company: Company, *, name: str = "", phone: str = "", email: str = "",
                    source: str = "manual", interest: str = "", details: dict | None = None) -> Contact:
     """The contact with this phone number, made if new; new facts are added, nothing known is wiped."""
     p = phone_norm(phone, company.country_code)
     c = find_contact(db, company, p) if p else None
+    if c is None:
+        c = find_by_email(db, company, email)   # the same person writing again, known only by email
+        if c is not None and p and not c.phone:
+            c.phone = p
     if c is None:
         c = Contact(company_id=company.id, name=(name or "").strip()[:160], phone=p, email=(email or "").strip()[:200],
                     source=source, stage=stage_keys(company)[0], interest=(interest or "")[:300], details=dict(details or {}))

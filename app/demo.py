@@ -32,6 +32,7 @@ def create_company(db: Session, *, name: str, niche_key: str, city: str = "Dubai
         hours={k: [list(s) for s in v] for k, v in n.hours.items()}, slot_minutes=n.slot_minutes, stages=[dict(s) for s in n.stages],
         resources=[], agent_name=(agent_name or "Sara").strip()[:60], chat_key=secrets.token_urlsafe(16),
         is_demo=is_demo, prospect_email=prospect_email.strip().lower(),
+        currency=n.currency, country_code=n.country_code, timezone=n.timezone,
     )
     db.add(c)
     db.flush()

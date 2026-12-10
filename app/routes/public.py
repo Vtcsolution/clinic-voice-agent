@@ -49,6 +49,11 @@ def demo_page() -> FileResponse:
     return page("demo.html")
 
 
+@router.get("/check/{slug}")
+def check_page(slug: str) -> FileResponse:
+    return page("check.html")
+
+
 @router.get("/c/{slug}")
 def business_page(slug: str) -> FileResponse:
     return page("business.html")
@@ -83,7 +88,7 @@ def business(slug: str, db: Session = Depends(db_session)) -> dict:
     c = _company(db, slug)
     n = niche(c.niche)
     return {"name": c.name, "niche": n.key, "niche_label": n.label, "agent": c.agent_name, "city": c.city, "hours": hours_said(c),
-            "booking": n.booking, "item": n.item, "demo_lines": n.demo_lines, "is_demo": c.is_demo, "chat_key": c.chat_key,
+            "name_check": n.name_check, "booking": n.booking, "item": n.item, "demo_lines": n.demo_lines, "is_demo": c.is_demo, "chat_key": c.chat_key,
             "voice": voice.web_call_config(db, c), "brand": settings().brand}
 
 
@@ -263,3 +268,55 @@ def demo_start(body: DemoIn, request: Request, db: Session = Depends(db_session)
                message=f"Made a demo for {body.business} ({niche(body.niche).label}, {body.city}): {base}/c/{c.slug}", campaign=body.ad,
                details={"company": body.business, "need": niche(body.niche).label})
     return {"ok": True, "link": f"{base}/go/{token}", "page": f"{base}/c/{c.slug}", "read_site": read}
+
+
+
+# ------------------------------------------------------------------ the free brand name check
+
+check_limit = Limiter(12, 60 * 60)   # checks per address per hour: each one uses the records account
+
+
+class CheckIn(BaseModel):
+    brand: str = Field(min_length=2, max_length=80)
+    name: str = Field(min_length=2, max_length=120)
+    email: str = Field(default="", max_length=200)
+    phone: str = Field(default="", max_length=30)
+    industry: str = Field(default="", max_length=120)
+    ad: str = Field(default="", max_length=200)
+    website: str = Field(default="", max_length=200)     # a trap: people never see this field
+
+
+@router.post("/check/{key}/run")
+def run_check(key: str, body: CheckIn, request: Request, db: Session = Depends(db_session)) -> dict:
+    """A visitor checks a brand name: they see the risk at once, get it by email, and become a lead with the result on them."""
+    from .. import reports, trademark
+
+    c = _by_key(db, key)
+    if not niche(c.niche).name_check:
+        raise HTTPException(status_code=404, detail="Not found.")
+    if body.website:
+        return {"risk": "unknown", "words": trademark.WORDS["unknown"], "matches": [], "total": 0, "name": body.brand}
+    email = body.email.strip().lower()
+    if "@" not in email and len(body.phone.strip()) < 7:
+        raise HTTPException(status_code=422, detail="Add your email so we can send you the result.")
+    if not check_limit.ok(client_ip(request)):
+        raise HTTPException(status_code=429, detail="Too many checks from here. Try again in an hour.")
+    result = trademark.check(db, body.brand)
+    said = {"high": "high risk", "medium": "needs a closer look", "low": "no direct match", "unknown": "to be checked by hand"}[result["risk"]]
+    contact = leads.take(db, c, name=body.name, phone=body.phone, email_addr=email if "@" in email else "",
+                         message=f"Name check: {result['name']}, {said}", origin="the free name check", source="ad" if body.ad else "form",
+                         campaign=body.ad, details={"brand": result["name"], "risk": result["risk"], "industry": body.industry.strip()})
+    if contact is not None:
+        from .. import crm
+
+        crm.advance(db, c, contact, "checked")
+        contact.lead_status = "hot" if result["risk"] == "high" else contact.lead_status or "follow_up"
+        if result["risk"] == "unknown":
+            crm.add_task(db, c, f"Check the name {result['name']} by hand and send {body.name} the result", contact_id=contact.id, source="auto",
+                         ref=f"check:{contact.id}:{trademark.plain(result['name'])}")
+    if "@" in email and reports.mail_ready():
+        try:
+            reports.send_mail([email], f"Your name check: {result['name']}", trademark.result_html(c.name, result, f"{settings().public_base_url}/c/{c.slug}"))
+        except Exception:  # noqa: BLE001  the result is on the screen; the email is a copy
+            pass
+    return result

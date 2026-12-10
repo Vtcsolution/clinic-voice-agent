@@ -28,7 +28,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("JOBS_ON", "0")
     from app.routes import auth, hooks, public
 
-    for limiter in (auth.tries, public.chat_limit, public.start_limit, public.demo_limit, hooks.lead_limit):
+    for limiter in (auth.tries, public.chat_limit, public.start_limit, public.demo_limit, public.check_limit, hooks.lead_limit):
         limiter.hits.clear()
     return tmp_path
 

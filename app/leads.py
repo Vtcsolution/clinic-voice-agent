@@ -26,7 +26,7 @@ def take(db: Session, company: Company, *, name: str = "", phone: str = "", emai
     """Save a lead. A person already known is updated and noted, not answered twice."""
     if not (crm.phone_norm(phone, company.country_code) or email_addr.strip()):
         return None
-    known = crm.find_contact(db, company, phone) if phone else None
+    known = (crm.find_contact(db, company, phone) if phone else None) or crm.find_by_email(db, company, email_addr)
     contact = crm.upsert_contact(db, company, name=name, phone=phone, email=email_addr, source=source, interest=message[:300], details=details)
     if ad_id or ad_name or campaign:
         contact.ad_id, contact.ad_name, contact.campaign = ad_id or contact.ad_id, ad_name[:200] or contact.ad_name, campaign[:200] or contact.campaign

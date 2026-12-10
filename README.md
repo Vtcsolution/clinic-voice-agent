@@ -133,3 +133,16 @@ Keys are typed under "Map keys" on that page (kept encrypted, never shown again)
 "All sources" asks every source that has a key and keeps each business once. Then: Read websites
 (email, WhatsApp, has chat or booking), Make demo (their own demo, filled from their website), and
 Pitch (one-tap WhatsApp by hand, or one email each). A skipped business never comes back.
+
+## Trademark and legal services (free brand name check)
+
+A company of this kind gets a public page, `/check/<its-slug>`: a visitor types a brand name and
+sees high risk, needs a closer look, or no direct match, with the live marks that are the same or
+close. The visitor becomes a lead with the brand and the result on them, gets the result by email
+(needs SMTP_*), and the AI agent page is the next step to book a consultation.
+
+The check asks a trademark records service (markerapi.com: US records, a free account covers
+1,000 checks a month). Type the account on Connections, "Trademark records account", or set
+MARKER_API_USERNAME and MARKER_API_PASSWORD. Without an account the visitor is told the result
+will be sent, and the team gets a follow-up to check by hand. It is a first look, never a legal
+opinion, and it does not cover similar-sounding names or Canadian records.
