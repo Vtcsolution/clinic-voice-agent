@@ -3,7 +3,7 @@
 from datetime import date, datetime, timezone
 
 from sqlalchemy import (
-    JSON, Boolean, Date, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text,
+    JSON, Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -321,3 +321,32 @@ class AdCost(Base):
     company_id: Mapped[int] = _company()
     key: Mapped[str] = mapped_column(String(200))
     spend: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class Prospect(Base):
+    """A business found on a map, to sell to: not a customer of any company, only the platform admin sees it."""
+    __tablename__ = "prospects"
+    id: Mapped[int] = _id()
+    key: Mapped[str] = mapped_column(String(200), unique=True)      # its website, else its phone, else its name and town
+    niche: Mapped[str] = mapped_column(String(30), index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    city: Mapped[str] = mapped_column(String(80), default="")
+    country: Mapped[str] = mapped_column(String(2), default="AE")
+    phone: Mapped[str] = mapped_column(String(40), default="")
+    whatsapp: Mapped[str] = mapped_column(String(40), default="")
+    email: Mapped[str] = mapped_column(String(200), default="")
+    website: Mapped[str] = mapped_column(String(300), default="")
+    address: Mapped[str] = mapped_column(String(300), default="")
+    source: Mapped[str] = mapped_column(String(60), default="")     # osm,tomtom,geoapify,google
+    place_id: Mapped[str] = mapped_column(String(120), default="")
+    rating: Mapped[float] = mapped_column(Float, default=0)
+    reviews: Mapped[int] = mapped_column(Integer, default=0)
+    scanned: Mapped[bool] = mapped_column(Boolean, default=False)   # their website was read
+    has_chat: Mapped[bool] = mapped_column(Boolean, default=False)
+    has_booking: Mapped[bool] = mapped_column(Boolean, default=False)
+    site_note: Mapped[str] = mapped_column(String(120), default="")
+    status: Mapped[str] = mapped_column(String(12), default="new", index=True)   # new | demo | pitched | replied | won | skipped
+    company_id: Mapped[int | None] = mapped_column(ForeignKey("companies.id", ondelete="SET NULL"), nullable=True)   # its demo
+    demo_link: Mapped[str] = mapped_column(String(300), default="")
+    emailed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = _created()

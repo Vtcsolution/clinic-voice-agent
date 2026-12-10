@@ -192,7 +192,7 @@ function navItems() {
       ["automation", "Automations", "bolt"],
       ["group", "Account"], ["team", "Team", "team"], ["settings", "Settings", "gear"], ["plan", "Plan", "card"]);
   }
-  if (S.me.user.role === "super") items.push(["group", "Platform"], ["admin", "Companies", "building"], ["platform", "Connections", "plug"]);
+  if (S.me.user.role === "super") items.push(["group", "Platform"], ["admin", "Companies", "building"], ["find", "Find businesses", "target"], ["platform", "Connections", "plug"]);
   return items;
 }
 
@@ -244,7 +244,8 @@ async function render() {
   clearInterval(S.poll);
   const [key, arg] = (location.hash.slice(1) || "").split("?")[0].split("/");
   let page = PAGES[key] ? key : (S.me.company ? "overview" : "admin");
-  if (!S.me.company && !["admin", "platform"].includes(page)) page = "admin";
+  if (!S.me.company && !["admin", "platform", "find"].includes(page)) page = "admin";
+  if (page === "find" && S.me.user.role !== "super") page = "overview";
   if (page === "welcome") page = "overview";
   document.querySelectorAll("#nav a").forEach((a) => a.classList.toggle("on", a.dataset.page === (page === "contact" ? "contacts" : page)));
   const view = { title: "", sub: "", actions: [], body: [] };
@@ -1116,6 +1117,102 @@ PAGES.plan = async (v) => {
         : h("a", { class: "btn", href: `mailto:${d.contact_email || ""}?subject=${encodeURIComponent(x.label + " plan for " + S.me.company.name)}` }, "Ask for this plan")))),
     h("p", { class: "muted small" }, "After you pay, the plan is switched on by our team, usually the same day.")];
 };
+
+// ---------------------------------------------------------------- find businesses (platform admin)
+
+const FIND = { source: "all", niche: "", place: "Dubai Marina", radius: 10, status: "", said: null };
+const SOURCE_BUTTONS = [["all", "All sources (best)"], ["osm", "OpenStreetMap (free)"], ["tomtom", "TomTom (free key)"], ["geoapify", "Geoapify (free key)"], ["google", "Google Maps"]];
+const STEP = { new: ["New", ""], demo: ["Demo made", "brand"], pitched: ["Pitched", "follow_up"], replied: ["Replied", "hot"], won: ["Won", "ok"], skipped: ["Skipped", ""] };
+
+PAGES.find = async (v) => {
+  const d = await api(`/admin/prospects?${new URLSearchParams({ status: FIND.status })}`);
+  FIND.niche = FIND.niche || d.niches[0].key;
+  v.title = "Find businesses";
+  v.sub = "Find businesses around a town, make each one a demo of its own, and send the pitch.";
+  v.actions = [btn("Map keys", () => keysDialog(d.sources)), btn("Read websites", () => act(async () => {
+    const o = await api("/admin/prospects/scan", "POST", { limit: 15 });
+    flash(o.read ? `${o.read} websites read${o.left ? `, ${o.left} left: press again` : ""}.` : "Every website is read.");
+  }))];
+  const pills = h("div", { class: "tabs" }, ...SOURCE_BUTTONS.map(([k, label]) => h("button", { class: FIND.source === k ? "on" : "",
+    title: k !== "all" && !d.sources[k] ? "Add its key first (Map keys)" : "",
+    onclick: () => { if (k !== "all" && !d.sources[k]) return keysDialog(d.sources, k); FIND.source = k; render(); } },
+  label, k !== "all" && k !== "osm" && !d.sources[k] ? " +" : "")));
+  const kind = select("niche", d.niches.map((n) => [n.key, n.label]), FIND.niche);
+  const place = input("place", FIND.place, { placeholder: "Dubai Marina, Abu Dhabi, Sharjah...", required: true });
+  const radius = select("radius", [[3, "3 km"], [5, "5 km"], [10, "10 km"], [20, "20 km"], [40, "40 km"]], FIND.radius);
+  const go = h("button", { type: "submit", class: "btn primary" }, "Find");
+  const form = h("form", { class: "filters" }, kind, place, radius, go);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    Object.assign(FIND, { niche: kind.value, place: place.value, radius: Number(radius.value) });
+    go.disabled = true;
+    go.textContent = tr("Searching... up to a minute");
+    try {
+      FIND.said = await api("/admin/prospects/search", "POST", { niche: FIND.niche, place: FIND.place, radius_km: FIND.radius, source: FIND.source });
+      FIND.status = "";
+    } catch (err) { FIND.said = null; flash(err.message, true); }
+    await render();
+  };
+  const said = FIND.said ? h("div", { class: "demo-band" }, h("span", {}, `${FIND.said.added} new, ${FIND.said.known} already known. `,
+    Object.entries(FIND.said.sources).map(([k, t]) => `${k}: ${t}`).join("  |  "))) : null;
+  const tab = (k, label) => h("button", { class: FIND.status === k ? "on" : "", onclick: () => { FIND.status = k; render(); } }, `${label} ${k ? d.counts[k] : Object.values(d.counts).reduce((a, b) => a + b, 0)}`);
+  const site = (p) => !p.website ? pill("No website", "hot") : !p.scanned ? pill("Not read yet")
+    : p.site_note ? pill(p.site_note) : [p.has_chat ? pill("Has chat", "ok") : pill("No chat", "hot"), p.has_booking ? pill("Has booking", "ok") : pill("No booking", "hot")];
+  const rows = d.prospects.map((p) => h("tr", {},
+    h("td", {}, h("b", {}, p.name), " ", pill(...STEP[p.status]), h("div", { class: "muted small" }, [p.niche, p.city, p.source.join(" + ")].filter(Boolean).join("  ")),
+      p.website ? h("a", { class: "small", href: p.website, target: "_blank", rel: "noopener" }, p.website.replace("https://", "")) : null),
+    h("td", { class: "small" }, p.phone || "", p.email ? h("div", {}, p.email) : null, p.reviews ? h("div", { class: "muted" }, `${p.rating} / 5, ${p.reviews} reviews`) : null),
+    h("td", {}, h("div", { class: "row-btns", style: "justify-content:flex-start" }, site(p))),
+    h("td", { class: "small soft" }, p.company_id ? `Opened ${p.opened ?? 0}x, ${p.calls ?? 0} calls, ${p.chats ?? 0} chats` : ""),
+    h("td", {}, h("div", { class: "row-btns" },
+      btn(p.company_id ? "Pitch" : "Make demo", () => pitchDialog(p), p.company_id ? "small" : "small primary"),
+      p.status === "pitched" ? btn("Replied", () => act(() => api(`/admin/prospects/${p.id}/status`, "POST", { status: "replied" }), "Marked.")), "small") : null,
+      p.status === "replied" ? btn("Won", () => act(() => api(`/admin/prospects/${p.id}/status`, "POST", { status: "won" }), "Well done."), "small") : null,
+      p.status !== "skipped" ? btn("Skip", () => act(() => api(`/admin/prospects/${p.id}`, "DELETE"), "Skipped. It will not come back."), "small") : null))));
+  v.body = [pills, form, said,
+    h("div", { class: "tabs" }, tab("", "All"), ...Object.entries(STEP).map(([k, [label]]) => tab(k, label))),
+    h("div", { class: "card tablewrap" }, rows.length ? h("table", { class: "t" },
+      h("thead", {}, h("tr", {}, ...["Business", "Contact", "Their website", "Their demo", ""].map((x) => h("th", {}, x)))), h("tbody", {}, ...rows))
+      : h("div", { class: "blank" }, "No business here yet. Pick a kind, type an area and press Find."))];
+};
+
+function keysDialog(sources, focus = "") {
+  const row = (k, label, where) => field(`${label}${sources[k] ? " (saved)" : ""}`,
+    input(k, "", { type: "password", autocomplete: "off", placeholder: sources[k] ? "Saved. Leave empty to keep it." : "Paste the key" }), where);
+  const f = dialog("Map keys", [
+    h("p", { class: "soft small", style: "margin:0" }, "OpenStreetMap needs no key. The others find more businesses, with phone numbers. Keys are kept encrypted and never shown again."),
+    row("tomtom", "TomTom", "Free: developer.tomtom.com, make an account, copy the key. 2,500 searches a day."),
+    row("geoapify", "Geoapify", "Free: geoapify.com, make a project, copy the API key. 3,000 searches a day."),
+    row("google", "Google Maps", "console.cloud.google.com: turn on Places API (New) and make an API key. Needs a card on the Google account; it has the most businesses, with ratings and reviews."),
+  ], async (val) => { await api("/admin/prospects/keys", "PUT", val); flash("Keys saved."); await render(); });
+  if (focus) f.querySelector(`[name="${focus}"]`)?.focus();
+}
+
+async function pitchDialog(p) {
+  let d;
+  try {
+    flash(p.company_id ? "Loading..." : "Making the demo... up to a minute");
+    d = p.company_id ? await api(`/admin/prospects/${p.id}/pitch`) : await api(`/admin/prospects/${p.id}/demo`, "POST");
+  } catch (e) { return flash(e.message, true); }
+  if (d.site?.error) flash(`Their website could not be read (${d.site.error}). The demo has sample data.`, true);
+  const text = h("textarea", { name: "text", style: "min-height:230px" }, d.text);
+  const sent = d.prospect.emailed_at;
+  dialog(`Pitch for ${p.name}`, [
+    h("p", { class: "soft small", style: "margin:0" }, h("b", {}, "Why they should care: "), d.angle),
+    d.page ? field("Their AI agent page", h("div", { class: "code" }, d.page)) : null,
+    field("Message", text),
+    h("div", { class: "row-btns", style: "justify-content:flex-start" },
+      d.whatsapp ? h("a", { class: "btn primary", target: "_blank", rel: "noopener", href: d.whatsapp,
+        onclick: () => api(`/admin/prospects/${p.id}/status`, "POST", { status: "pitched" }).then(render) }, "Send on WhatsApp") : null,
+      d.prospect.email && !sent ? btn("Send by email", () => act(async () => {
+        await api(`/admin/prospects/${p.id}/email`, "POST", { text: text.value }); $("dialog").close();
+      }, `Emailed ${d.prospect.email}.`)) : null,
+      btn("Copy message", () => copy(text.value, "Message copied.")),
+      btn("Mark pitched", () => act(async () => { await api(`/admin/prospects/${p.id}/status`, "POST", { status: "pitched" }); $("dialog").close(); }, "Marked."))),
+    h("small", { class: "muted" }, sent ? `Emailed ${when(sent)}. One email each.` : !d.prospect.email ? "No email found for them. WhatsApp or the phone." : d.mail === false ? "Email sending is not set up on the server." : ""),
+  ], null);
+  render();
+}
 
 // ---------------------------------------------------------------- start
 

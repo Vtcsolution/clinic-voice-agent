@@ -117,3 +117,19 @@ the AI agents pause until it is renewed.
 
 Run "Set up voice agents" again on the Connections page: it sends the new tools (payment link,
 rental dates) to the voice platform.
+
+## Find businesses
+
+Platform admin, Find businesses: pick a kind of business and an area, choose a source, press Find.
+
+| Source | Key | Gives |
+| --- | --- | --- |
+| OpenStreetMap | none | Name, often phone and website. Its free servers are sometimes busy: try again or use another source |
+| TomTom | free, developer.tomtom.com | Name, phone, website, address |
+| Geoapify | free, geoapify.com | Name, phone, email, website, address |
+| Google Maps | console.cloud.google.com, Places API (New), needs a card | The most businesses, with rating and review count |
+
+Keys are typed under "Map keys" on that page (kept encrypted, never shown again) or set in .env.
+"All sources" asks every source that has a key and keeps each business once. Then: Read websites
+(email, WhatsApp, has chat or booking), Make demo (their own demo, filled from their website), and
+Pitch (one-tap WhatsApp by hand, or one email each). A skipped business never comes back.
