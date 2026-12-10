@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Dashboard</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/ui.css">
+</head>
+<body>
+  <div class="desk">
+    <aside class="side">
+      <div class="brandbox">
+        <span class="logo" id="logo"></span>
+        <span><b id="company">Loading</b><small id="niche"></small></span>
+      </div>
+      <nav id="nav"></nav>
+      <div class="foot">
+        <a id="public-page" href="#" target="_blank" rel="noopener">Open the AI agents page</a>
+        <button type="button" id="password">Set password</button>
+        <button type="button" id="logout">Sign out</button>
+      </div>
+    </aside>
+    <main class="main">
+      <div id="bands"></div>
+      <header class="bar">
+        <div><h1 id="title"></h1><p id="sub"></p></div>
+        <div class="row-btns" id="actions"></div>
+      </header>
+      <div id="page"><div class="blank">Loading...</div></div>
+    </main>
+  </div>
+  <p class="flash" id="flash" role="status" hidden></p>
+  <dialog id="dialog"><form method="dialog" id="form"></form></dialog>
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

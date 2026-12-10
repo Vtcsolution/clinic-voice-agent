@@ -1,24 +1,68 @@
+import hashlib
+import hmac
 import json
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
 KEY = "key_test_only"
-STAFF = ("clinic", "open-sesame")
+WA_SECRET = "wa_secret_test"
+ADMIN = ("boss@platform.test", "admin-pass-123")
 
 
 @pytest.fixture()
-def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("DB_PATH", str(tmp_path / "t.db"))
+def env(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{(tmp_path / 't.db').as_posix()}")
+    monkeypatch.setenv("SECRET_KEY", "secret-for-tests")
+    monkeypatch.setenv("ADMIN_EMAIL", ADMIN[0])
+    monkeypatch.setenv("ADMIN_PASSWORD", ADMIN[1])
     monkeypatch.setenv("RETELL_API_KEY", KEY)
     monkeypatch.setenv("RETELL_PUBLIC_KEY", "public_key_x")
-    monkeypatch.setenv("RETELL_AGENT_ID", "agent_x")
-    monkeypatch.setenv("DASHBOARD_PASSWORD", "open-sesame")
-    monkeypatch.setenv("PUBLIC_BASE_URL", "https://voice.test")
+    monkeypatch.setenv("PUBLIC_BASE_URL", "https://crm.test")
+    monkeypatch.setenv("WHATSAPP_APP_SECRET", WA_SECRET)
+    monkeypatch.setenv("WHATSAPP_VERIFY_TOKEN", "verify-me")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    monkeypatch.setenv("VOICE_FROM_NUMBER", "")
+    monkeypatch.setenv("JOBS_ON", "0")
+    from app.routes import auth, public
+
+    for limiter in (auth.tries, public.chat_limit, public.start_limit):
+        limiter.hits.clear()
+    return tmp_path
+
+
+@pytest.fixture()
+def admin(env):
     from app.main import app
 
-    return TestClient(app)
+    with TestClient(app, base_url="https://testserver") as c:
+        assert c.post("/auth/login", json={"email": ADMIN[0], "password": ADMIN[1]}).status_code == 200
+        yield c
+
+
+def make_company(admin, name="Marina Homes", niche="real_estate", demo=True, email=""):
+    out = admin.post("/admin/companies", json={"name": name, "niche": niche, "demo": demo, "owner_email": email}).json()
+    return out
+
+
+def owner_client(link):
+    """A fresh browser that opens the demo link."""
+    from app.main import app
+
+    c = TestClient(app, base_url="https://testserver")
+    r = c.get(link.replace("https://crm.test", ""), follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].startswith("/app")
+    return c
+
+
+def company_row(company_id):
+    from app.db import session
+    from app.models import Company
+
+    with session() as db:
+        return db.get(Company, company_id)
 
 
 def signed(client, path, body, key=KEY):
@@ -28,204 +72,370 @@ def signed(client, path, body, key=KEY):
     return client.post(path, content=raw, headers={"X-Retell-Signature": sign(raw, key), "Content-Type": "application/json"})
 
 
-def tool(client, name, **args):
-    return signed(client, f"/tools/{name}", {"name": name, "args": args, "call": {"call_id": "call_1"}}).json()
+def tool(client, company_id, tool_name, call_id="call_1", **args):
+    call = {"call_id": call_id, "retell_llm_dynamic_variables": {"company_id": str(company_id)}}
+    return signed(client, f"/voice/tools/{tool_name}", {"name": tool_name, "args": args, "call": call}).json()
 
 
-def open_day(after=1):
-    """The next day the clinic is open, at least `after` days from now."""
-    from app import booking
+def open_day(company, after=1):
+    from app import schedule
 
-    d = booking.now().date() + timedelta(days=after)
-    while d.weekday() not in booking.HOURS:
+    d = schedule.now(company).date() + timedelta(days=after)
+    while not schedule.spans(company, d):
         d += timedelta(days=1)
     return d
 
 
-def test_only_the_platform_may_call_the_tools_and_the_webhook(client):
-    body = {"name": "check_availability", "args": {"day": open_day().isoformat()}}
-    assert client.post("/tools/check_availability", json=body).status_code == 401
-    assert signed(client, "/tools/check_availability", body, key="another_key").status_code == 401
-    assert client.post("/webhooks/retell", json={"event": "call_started", "call": {"call_id": "c"}}).status_code == 401
-    # a signature older than five minutes is refused, even with the right key
-    from app.retell import sign
+# ------------------------------------------------------------------ basics
 
-    raw = json.dumps(body)
-    old = sign(raw, KEY, at_ms=1_000_000)
-    assert client.post("/tools/check_availability", content=raw, headers={"X-Retell-Signature": old}).status_code == 401
-    assert signed(client, "/tools/check_availability", body).status_code == 200
+def test_phone_numbers_written_any_way_are_one_person():
+    from app.crm import phone_norm
+
+    for raw in ("050 123 4567", "+971 50 123 4567", "00971501234567", "501234567", "971-50-123-4567"):
+        assert phone_norm(raw) == "971501234567", raw
+    assert phone_norm("+44 7700 900123") == "447700900123"
+    assert phone_norm("") == ""
 
 
-def test_a_caller_books_and_the_slot_is_then_gone(client):
-    day = open_day().isoformat()
-    free = tool(client, "check_availability", day=day)
-    assert free["ok"] and 1 <= len(free["open_times"]) <= 4
+def test_sign_in_wrong_password_and_the_platform_admin(env):
+    from app.main import app
+
+    with TestClient(app, base_url="https://testserver") as c:
+        assert c.get("/api/overview").status_code == 401
+        assert c.post("/auth/login", json={"email": ADMIN[0], "password": "nope"}).status_code == 401
+        assert c.post("/auth/login", json={"email": ADMIN[0], "password": ADMIN[1]}).status_code == 200
+        me = c.get("/auth/me").json()
+        assert me["user"]["role"] == "super" and me["company"] is None
+        # a form post from another site (not JSON) is refused
+        assert c.post("/admin/companies", data={"name": "x"}).status_code == 415
+
+
+def test_a_demo_is_made_with_sample_data_and_its_link_signs_the_prospect_in(admin):
+    out = make_company(admin, "Palm Realty", "real_estate")
+    assert out["link"].startswith("https://crm.test/go/") and out["page"].endswith("/c/palm-realty")
+    owner = owner_client(out["link"])
+    me = owner.get("/auth/me").json()
+    assert me["company"]["name"] == "Palm Realty" and me["company"]["words"]["booking"] == "Viewing" and me["user"]["role"] == "owner"
+    o = owner.get("/api/overview").json()
+    assert o["stats"]["contacts"] == 5 and o["stats"]["hot"] >= 1
+    assert len(owner.get("/api/items").json()["items"]) == 6
+    assert owner.get("/api/inbox").json()["conversations"][0]["channel"] == "whatsapp"
+    # the prospect cannot reach the platform pages
+    assert owner.get("/admin/companies").status_code == 403
+    listed = admin.get("/admin/companies").json()["companies"][0]
+    assert listed["demo_opened"] == 1 and listed["is_demo"]
+
+
+def test_one_company_never_sees_another(admin):
+    a = owner_client(make_company(admin, "Alpha Clinic", "clinic")["link"])
+    b = owner_client(make_company(admin, "Beta Salon", "salon")["link"])
+    theirs = b.get("/api/contacts").json()["contacts"][0]["id"]
+    assert a.get(f"/api/contacts/{theirs}").status_code == 404
+    assert a.patch(f"/api/contacts/{theirs}", json={"name": "Hacked"}).status_code == 404
+    assert a.post(f"/api/contacts/{theirs}/notes", json={"text": "x"}).status_code == 404
+    assert all(c["name"] != b.get(f"/api/contacts/{theirs}").json()["contact"]["name"] for c in a.get("/api/contacts").json()["contacts"])
+
+
+# ------------------------------------------------------------------ the call agent's tools
+
+def test_only_the_voice_platform_may_call_the_tools(admin):
+    cid = make_company(admin, "Gamma Cars", "cars")["id"]
+    body = {"name": "search_items", "args": {"query": "patrol"}, "call": {"call_id": "c1", "retell_llm_dynamic_variables": {"company_id": str(cid)}}}
+    assert admin.post("/voice/tools/search_items", json=body).status_code == 401
+    assert signed(admin, "/voice/tools/search_items", body, key="another").status_code == 401
+    found = signed(admin, "/voice/tools/search_items", body).json()
+    assert found["ok"] and "Patrol" in found["results"][0]["title"] and "AED" in found["results"][0]["price"]
+
+
+def test_booking_by_voice_puts_the_person_in_the_crm_and_the_slot_is_then_gone(admin):
+    out = make_company(admin, "Delta Dental", "clinic")
+    cid = out["id"]
+    company = company_row(cid)
+    day = open_day(company, 2).isoformat()
+    free = tool(admin, cid, "check_availability", day=day, with_person="Dr Ahmed")
+    assert free["ok"], free
     first = free["open_times"][0]
+    made = tool(admin, cid, "book", name="Dana Reyes", phone="050 555 0142", day=day, time=first, service="cleaning", with_person="Dr Ahmed")
+    assert made["ok"] and "Dr. Ahmed Yousef" in made["say"]
+    again = tool(admin, cid, "book", name="Sam Lee", phone="0505550143", day=day, time=first, with_person="Dr Ahmed")
+    assert not again["ok"] and "not open" in again["problem"]
+    # another doctor is still free at that time
+    assert tool(admin, cid, "book", name="Sam Lee", phone="0505550143", day=day, time=first, with_person="Sara")["ok"]
+    found = tool(admin, cid, "find_booking", phone="+971505550142")
+    assert found["ok"] and found["bookings"][0]["with"].startswith("Dr. Ahmed")
+    owner = owner_client(out["link"])
+    people = owner.get("/api/contacts?q=Dana").json()["contacts"]
+    assert len(people) == 1 and people[0]["stage"] == "booked" and people[0]["lead_status"] == "hot" and people[0]["source"] == "call"
 
-    made = tool(client, "book_appointment", patient_name="Dana Reyes", phone="+1 (555) 010-0142", day=day, time=first, reason="cleaning", new_patient=True)
-    assert made["ok"] and "Dana Reyes" in made["say"]
 
-    # the same slot can't be booked twice, and the agent gets other times to offer
-    twice = tool(client, "book_appointment", patient_name="Sam Lee", phone="5550100143", day=day, time=first)
-    assert not twice["ok"] and "not open" in twice["problem"] and first not in twice["open_times"]
+def test_a_long_service_blocks_the_slots_it_covers(admin):
+    cid = make_company(admin, "Glow Salon", "salon")["id"]
+    company = company_row(cid)
+    day = open_day(company, 3).isoformat()
+    # full colour = 120 minutes with Maria from 14:00: 15:00 with Maria is taken, 16:00 is free
+    assert tool(admin, cid, "book", name="Noor", phone="0501110001", day=day, time="14:00", service="full hair colour", with_person="Maria")["ok"]
+    assert not tool(admin, cid, "book", name="Hala", phone="0501110002", day=day, time="15:00", service="haircut", with_person="Maria")["ok"]
+    assert tool(admin, cid, "book", name="Hala", phone="0501110002", day=day, time="16:00", service="haircut", with_person="Maria")["ok"]
 
-    # found by the phone number, however it is written
-    found = tool(client, "find_appointment", phone="555-010-0142")
-    assert found["ok"] and found["appointments"][0]["patient_name"] == "Dana Reyes"
+
+def test_moving_keeps_the_booking_if_the_new_time_fails_and_cancel_frees_it(admin):
+    cid = make_company(admin, "Prime Motors", "cars")["id"]
+    company = company_row(cid)
+    d1, d2 = open_day(company, 2), open_day(company, 4)
+    assert tool(admin, cid, "book", name="Khalid", phone="0509990001", day=d1.isoformat(), time="10:00", service="test drive")["ok"]
+    assert not tool(admin, cid, "reschedule_booking", phone="0509990001", new_day=d2.isoformat(), new_time="03:00")["ok"]
+    assert tool(admin, cid, "find_booking", phone="0509990001")["bookings"][0]["day"] == d1.isoformat()
+    moved = tool(admin, cid, "reschedule_booking", phone="0509990001", new_day=d2.isoformat(), new_time="11:00")
+    assert moved["ok"] and moved["say"].startswith("Moved")
+    assert len(tool(admin, cid, "find_booking", phone="0509990001")["bookings"]) == 1
+    assert tool(admin, cid, "cancel_booking", phone="0509990001")["ok"]
+    assert not tool(admin, cid, "find_booking", phone="0509990001")["ok"]
 
 
-def test_closed_days_past_days_and_missing_details_are_refused_in_words(client):
-    from app import booking
+def test_closed_and_past_days_are_refused_in_words(admin):
+    cid = make_company(admin, "Sun Clinic", "clinic")["id"]
+    company = company_row(cid)
+    from app import schedule
 
-    sunday = booking.now().date() + timedelta(days=1)
+    sunday = schedule.now(company).date() + timedelta(days=1)
     while sunday.weekday() != 6:
         sunday += timedelta(days=1)
-    assert "closed" in tool(client, "check_availability", day=sunday.isoformat())["problem"]
-    assert "past" in tool(client, "check_availability", day="2020-01-06")["problem"]
-    assert "date" in tool(client, "check_availability", day="next tuesday")["problem"]
-    day = open_day().isoformat()
-    assert "name" in tool(client, "book_appointment", patient_name="", phone="5550100142", day=day, time="09:00")["problem"]
-    assert "phone" in tool(client, "book_appointment", patient_name="Dana Reyes", phone="", day=day, time="09:00")["problem"]
-    # 12:30 is the lunch hour on a weekday: never a slot
-    weekday = open_day()
-    while weekday.weekday() > 3:
-        weekday += timedelta(days=1)
-    assert not tool(client, "book_appointment", patient_name="Dana Reyes", phone="5550100142", day=weekday.isoformat(), time="12:30")["ok"]
+    assert "closed" in tool(admin, cid, "check_availability", day=sunday.isoformat())["problem"]
+    assert "past" in tool(admin, cid, "check_availability", day="2020-01-06")["problem"]
+    assert "date" in tool(admin, cid, "check_availability", day="next tuesday")["problem"]
+    assert "phone" in tool(admin, cid, "book", name="Dana", phone="", day=open_day(company).isoformat(), time="10:00")["problem"]
 
 
-def test_moving_keeps_the_visit_if_the_new_time_fails_and_cancel_frees_the_slot(client):
-    day, other = open_day(1), open_day(3)
-    tool(client, "book_appointment", patient_name="Dana Reyes", phone="5550100142", day=day.isoformat(), time="09:00")
-
-    bad = tool(client, "reschedule_appointment", phone="5550100142", new_day=other.isoformat(), new_time="03:00")
-    assert not bad["ok"]
-    assert tool(client, "find_appointment", phone="5550100142")["appointments"][0]["day"] == day.isoformat()
-
-    moved = tool(client, "reschedule_appointment", phone="5550100142", new_day=other.isoformat(), new_time="10:00 AM")
-    assert moved["ok"] and moved["say"].startswith("Moved")
-    kept = tool(client, "find_appointment", phone="5550100142")["appointments"]
-    assert len(kept) == 1 and kept[0]["day"] == other.isoformat()
-
-    assert tool(client, "cancel_appointment", phone="5550100142")["ok"]
-    assert not tool(client, "find_appointment", phone="5550100142")["ok"]
-    assert tool(client, "book_appointment", patient_name="Sam Lee", phone="5550100143", day=other.isoformat(), time="10:00")["ok"]
-
-
-def test_a_finished_call_shows_on_the_dashboard_with_its_lead_mark(client):
-    call = {"call_id": "call_9", "call_type": "web_call", "start_timestamp": 1_800_000_000_000}
-    assert signed(client, "/webhooks/retell", {"event": "call_started", "call": call}).status_code == 204
-    call |= {"end_timestamp": 1_800_000_095_000, "disconnection_reason": "agent_hangup", "transcript": "Agent: Hello\nUser: Hi"}
-    signed(client, "/webhooks/retell", {"event": "call_ended", "call": call})
-    call |= {"call_analysis": {"call_summary": "Booked a cleaning.", "user_sentiment": "Positive", "custom_analysis_data": {
-        "lead_status": "hot", "caller_name": "Dana Reyes", "call_reason": "cleaning", "appointment_booked": True, "follow_up_note": "Confirm insurance."}}}
-    signed(client, "/webhooks/retell", {"event": "call_analyzed", "call": call})
-
-    for page in ("overview", "calls", "calendar", "followups", "reminders", "settings"):
-        assert client.get(f"/api/{page}").status_code == 401, page
-        assert client.get(f"/api/{page}", auth=("clinic", "wrong")).status_code == 401, page
-        assert client.get(f"/api/{page}", auth=STAFF).status_code == 200, page
-    data = client.get("/api/calls", auth=STAFF).json()
-    assert data["counts"] == {"all": 1, "hot": 1, "follow_up": 0, "cold": 0}
-    row = data["calls"][0]
-    assert row["lead_status"] == "hot" and row["duration_sec"] == 95 and row["summary"] == "Booked a cleaning." and row["transcript"].startswith("Agent")
-    assert client.get("/api/calls?lead=cold", auth=STAFF).json()["calls"] == []
-    # she left a next step, so the caller is on the Follow-ups page, once, however often the platform repeats itself
-    signed(client, "/webhooks/retell", {"event": "call_analyzed", "call": call})
-    todo = client.get("/api/followups", auth=STAFF).json()["open"]
-    assert len(todo) == 1 and todo[0]["name"] == "Dana Reyes" and todo[0]["note"] == "Confirm insurance."
-    assert client.post(f"/api/followups/{todo[0]['id']}/done", auth=STAFF).status_code == 200
-    after = client.get("/api/followups", auth=STAFF).json()
-    assert after["open"] == [] and len(after["done"]) == 1
-    assert client.get("/api/overview", auth=STAFF).json()["stats"]["followups_open"] == 0
+def test_a_finished_call_lands_on_the_contact_with_a_follow_up_once(admin):
+    out = make_company(admin, "Bay Homes", "real_estate")
+    cid = out["id"]
+    call = {"call_id": "call_9", "call_type": "phone_call", "direction": "inbound", "from_number": "+971501239999",
+            "start_timestamp": 1_800_000_000_000, "retell_llm_dynamic_variables": {"company_id": str(cid)}}
+    assert signed(admin, "/voice/webhook", {"event": "call_started", "call": call}).status_code == 204
+    call |= {"end_timestamp": 1_800_000_095_000, "transcript": "Agent: Hello\nUser: Hi", "call_analysis": {
+        "call_summary": "Wants a 3 bed villa to rent.", "user_sentiment": "Positive",
+        "custom_analysis_data": {"lead_status": "follow_up", "customer_name": "Omar Saleh", "reason": "3 bed villa to rent",
+                                 "booked": False, "next_step": "Send villa options under 250k."}}}
+    for _ in range(2):   # the platform may repeat itself
+        signed(admin, "/voice/webhook", {"event": "call_analyzed", "call": call})
+    owner = owner_client(out["link"])
+    calls = owner.get("/api/calls").json()
+    mine = [c for c in calls["calls"] if c["call_id"] == "call_9"][0]
+    assert mine["duration_sec"] == 95 and mine["lead_status"] == "follow_up" and mine["contact_id"]
+    person = owner.get(f"/api/contacts/{mine['contact_id']}").json()
+    assert person["contact"]["name"] == "Omar Saleh" and person["contact"]["phone"] == "+971501239999"
+    assert [t["title"] for t in person["tasks"]] == ["Send villa options under 250k."]
+    assert any(a["kind"] == "call" for a in person["timeline"])
 
 
-def test_the_dashboard_is_closed_when_no_password_is_set(client, monkeypatch):
-    monkeypatch.setenv("DASHBOARD_PASSWORD", "")
-    assert client.get("/api/overview", auth=("clinic", "")).status_code == 401
-    assert client.get("/dashboard", auth=("clinic", "")).status_code == 401
+def test_ai_calls_go_out_only_when_allowed(admin, monkeypatch):
+    out = make_company(admin, "Call Homes", "real_estate")
+    owner = owner_client(out["link"])
+    person = owner.get("/api/contacts").json()["contacts"][0]
+    d = owner.get(f"/api/contacts/{person['id']}").json()
+    assert not d["can_call"]   # no voice agent set up and no number yet
+    assert owner.post(f"/api/contacts/{person['id']}/call", json={"purpose": "Follow up"}).status_code == 409
+
+    from app import voice
+    from app.db import session
+
+    with session() as db:
+        voice.store(db, voice.agent_key("real_estate"), "agent_re")
+    monkeypatch.setenv("VOICE_FROM_NUMBER", "+97140000000")
+    sent = {}
+
+    class FakePlatform:
+        def __init__(self, key):
+            pass
+
+        def phone_call(self, body):
+            sent.update(body)
+            return {"call_id": "out_1", "from_number": body["from_number"], "to_number": body["to_number"]}
+
+    monkeypatch.setattr(voice, "Platform", FakePlatform)
+    monkeypatch.setattr(voice, "CALL_HOURS", (0, 24))
+    assert owner.post(f"/api/contacts/{person['id']}/call", json={"purpose": "Follow up on the Marina flat"}).status_code == 200
+    assert sent["override_agent_id"] == "agent_re" and sent["metadata"]["company_id"] == str(out["id"])
+    v = sent["retell_llm_dynamic_variables"]
+    assert v["call_purpose"] == "Follow up on the Marina flat" and v["business_name"] == "Call Homes" and all(isinstance(x, str) for x in v.values())
+    monkeypatch.setattr(voice, "CALL_HOURS", (0, 0))
+    assert "9 AM to 6 PM" in owner.post(f"/api/contacts/{person['id']}/call", json={"purpose": "Again"}).json()["detail"]
 
 
-def test_the_page_gets_only_browser_safe_settings(client):
-    cfg = client.get("/api/config").json()
-    assert cfg["ready"] and cfg["public_key"] == "public_key_x" and cfg["agent_id"] == "agent_x"
-    assert KEY not in json.dumps(cfg)
-    assert client.get("/").status_code == 200 and client.get("/static/call.js").status_code == 200
+# ------------------------------------------------------------------ the chat agent
+
+class FakeModel:
+    """Answers like the chat model: first a tool call, then words."""
+
+    def __init__(self, steps):
+        self.steps, self.seen = list(steps), []
+        self.messages = self
+
+    def create(self, **kw):
+        self.seen.append(kw)
+        step = self.steps.pop(0)
+        if step[0] == "tool":
+            block = SimpleNamespace(type="tool_use", id=f"tu_{len(self.seen)}", name=step[1], input=step[2])
+            return SimpleNamespace(content=[block], stop_reason="tool_use")
+        return SimpleNamespace(content=[SimpleNamespace(type="text", text=step[1])], stop_reason="end_turn")
 
 
-def test_what_is_sent_to_the_platform_is_complete(client):
-    from app.config import settings
-    from app.setup_agent import agent_body, llm_body, pick_voice
+def test_the_chat_agent_books_through_its_tools_and_links_the_chat_to_the_contact(admin):
+    out = make_company(admin, "Chat Clinic", "clinic")
+    cid = out["id"]
+    from app import chat
+    from app.db import session
+    from app.models import Company, Contact
 
-    s = settings()
-    llm = llm_body(s)
-    assert "{{current_time}}" in llm["general_prompt"] and "911" in llm["general_prompt"] and s.clinic_name in llm["begin_message"]
-    names = [t["name"] for t in llm["general_tools"]]
-    assert names == ["end_call", "check_availability", "book_appointment", "find_appointment", "cancel_appointment", "reschedule_appointment"]
-    from app.main import TOOLS
-
-    for t in llm["general_tools"][1:]:
-        assert t["url"] == f"https://voice.test/tools/{t['name']}" and t["name"] in TOOLS and t["parameters"]["type"] == "object"
-    agent = agent_body(s, "llm_1", "voice_1")
-    assert agent["webhook_url"] == "https://voice.test/webhooks/retell" and agent["response_engine"] == {"type": "retell-llm", "llm_id": "llm_1"}
-    assert {d["name"] for d in agent["post_call_analysis_data"]} >= {"lead_status", "follow_up_note"}
-    voices = [{"voice_id": "a", "gender": "male", "accent": "American", "provider": "retell"}, {"voice_id": "b", "gender": "female", "accent": "American", "provider": "elevenlabs"}]
-    assert pick_voice(voices) == "b"
-
-
-def test_the_front_desk_books_and_cancels_on_the_calendar(client):
-    day = open_day(2)
-    made = client.post("/api/appointments", auth=STAFF, json={"patient_name": "Lee Park", "phone": "5550100177", "day": day.isoformat(), "time": "10:30", "reason": "filling"})
-    assert made.status_code == 200
-    # the same time again is refused in words the desk can read
-    again = client.post("/api/appointments", auth=STAFF, json={"patient_name": "Kim Roe", "phone": "5550100178", "day": day.isoformat(), "time": "10:30"})
-    assert again.status_code == 409 and "not open" in again.json()["detail"]
-
-    week = client.get(f"/api/calendar?start={day.isoformat()}", auth=STAFF).json()
-    assert len(week["days"]) == 6 and week["days"][0]["name"] == "Mon" and week["visits"] == 1
-    column = next(d for d in week["days"] if d["day"] == day.isoformat())
-    slot = next(x for x in column["slots"] if x["time"] == "10:30")
-    assert slot["state"] == "booked" and slot["visit"]["patient_name"] == "Lee Park"
-    assert len(column["slots"]) == len(week["times"])
-    # the caller on the phone sees the same calendar: that time is gone for the agent too
-    assert not tool(client, "book_appointment", patient_name="Sam Lee", phone="5550100143", day=day.isoformat(), time="10:30")["ok"]
-
-    assert client.post(f"/api/appointments/{slot['visit']['id']}/cancel", auth=STAFF).status_code == 200
-    assert client.post(f"/api/appointments/{slot['visit']['id']}/cancel", auth=STAFF).status_code == 404
-    column = next(d for d in client.get(f"/api/calendar?start={day.isoformat()}", auth=STAFF).json()["days"] if d["day"] == day.isoformat())
-    assert next(x for x in column["slots"] if x["time"] == "10:30")["state"] == "open"
+    company = company_row(cid)
+    day = open_day(company, 2).isoformat()
+    with session() as db:
+        c = db.get(Company, cid)
+        conv = chat.conversation(db, c, "web", "visitor-" + "x" * 30)
+        chat.add(db, conv, "customer", f"Book me a check-up on {day} at 10:00, I'm Lina, 0507770001")
+        model = FakeModel([("tool", "book", {"name": "Lina Haddad", "phone": "0507770001", "day": day, "time": "10:00", "service": "dental check-up"}),
+                           ("text", "Done, Lina: your check-up is booked.")])
+        reply = chat.answer(db, c, conv, client=model)
+        assert reply.text == "Done, Lina: your check-up is booked."
+        assert conv.contact_id and db.get(Contact, conv.contact_id).name == "Lina Haddad"
+        # the tool result went back to the model, and the prompt carries the business facts
+        assert model.seen[1]["messages"][-1]["content"][0]["type"] == "tool_result"
+        assert "Chat Clinic" in model.seen[0]["system"] and "Daman" in model.seen[0]["system"]
+        # a second answer for the same message is never made
+        assert chat.answer(db, c, conv, client=FakeModel([("text", "again")])) is None
 
 
-def test_a_visit_tomorrow_needs_a_reminder_and_a_later_one_waits(client):
-    from app import booking
-    from app.staff import reminder_state
-
-    soon, later = open_day(1), open_day(6)
-    early = booking.said(booking._all_slots(soon)[0])  # tomorrow's first slot: always inside the next 24 hours of clinic days
-    client.post("/api/appointments", auth=STAFF, json={"patient_name": "Dana Reyes", "phone": "5550100142", "day": later.isoformat(), "time": "10:00"})
-    data = client.get("/api/reminders", auth=STAFF).json()
-    assert data["auto"] is False and len(data["scheduled"]) == 1 and data["due"] == []
-    visit = data["scheduled"][0]
-    assert "Hi Dana" in visit["message"] and "Maple Dental" in visit["message"]
-
-    # the rule itself, with a fixed clock: due inside the last 24 hours, not before
-    from datetime import datetime, timedelta as td
-    row = {"day": later.isoformat(), "time": "10:00", "reminder_status": ""}
-    at = datetime.combine(later, booking.parse_time("10:00"))
-    assert reminder_state(row, at - td(hours=25)) == "scheduled" and reminder_state(row, at - td(hours=23)) == "due"
-    assert reminder_state(row | {"reminder_status": "confirmed"}, at - td(hours=1)) == "confirmed"
-
-    assert client.post(f"/api/reminders/{visit['id']}/sent", auth=STAFF).status_code == 200
-    assert client.get("/api/reminders", auth=STAFF).json()["done"][0]["state"] == "sent"
-    client.post(f"/api/reminders/{visit['id']}/confirmed", auth=STAFF)
-    assert client.get("/api/reminders", auth=STAFF).json()["done"][0]["state"] == "confirmed"
-    client.post(f"/api/reminders/{visit['id']}/reset", auth=STAFF)
-    assert len(client.get("/api/reminders", auth=STAFF).json()["scheduled"]) == 1
-    assert early  # (kept so a clinic with no slots tomorrow fails loudly here, not in the booking test)
+def test_website_chat_without_a_model_key_says_the_team_will_reply_and_a_person_can_answer(admin):
+    out = make_company(admin, "Web Salon", "salon")
+    company = company_row(out["id"])
+    start = admin.post(f"/chat/{company.chat_key}/start", json={}).json()
+    assert len(start["visitor"]) >= 30 and "Web Salon" in start["greeting"]
+    sent = admin.post(f"/chat/{company.chat_key}/send", json={"visitor": start["visitor"], "text": "Price of a facial?"})
+    assert sent.headers["access-control-allow-origin"] == "*"
+    texts = [m["text"] for m in sent.json()["messages"]]
+    assert texts[0] == "Price of a facial?" and "team will reply" in texts[1]
+    owner = owner_client(out["link"])
+    conv = [c for c in owner.get("/api/inbox").json()["conversations"] if c["channel"] == "web"][0]
+    assert conv["unread"] == 1
+    assert owner.post(f"/api/inbox/{conv['id']}/send", json={"text": "A facial is AED 300."}).status_code == 200
+    assert owner.get(f"/api/inbox/{conv['id']}").json()["conversation"]["ai_on"] is False
+    polled = admin.get(f"/chat/{company.chat_key}/messages?visitor={start['visitor']}&after=0").json()["messages"]
+    assert polled[-1]["text"] == "A facial is AED 300."
+    # someone without the visitor id reads nothing
+    assert admin.get(f"/chat/{company.chat_key}/messages?visitor={'y' * 40}&after=0").json()["messages"] == []
 
 
-def test_a_follow_up_can_be_added_by_hand(client):
-    assert client.post("/api/followups", auth=STAFF, json={"name": " ", "note": "x"}).status_code == 422
-    assert client.post("/api/followups", auth=STAFF, json={"name": "Ana Cruz", "phone": "5550100111", "note": "Call back about a crown price."}).status_code == 200
-    todo = client.get("/api/followups", auth=STAFF).json()["open"]
-    assert todo[0]["name"] == "Ana Cruz" and todo[0]["call_id"] is None
-    assert client.get("/static/desk.css").status_code == 200 and client.get("/dashboard", auth=STAFF).status_code == 200
+# ------------------------------------------------------------------ WhatsApp
+
+def wa_body(pid, sender, text, msg_id="wamid.1", name="Reem"):
+    return {"entry": [{"changes": [{"value": {"metadata": {"phone_number_id": pid}, "contacts": [{"wa_id": sender, "profile": {"name": name}}],
+                                              "messages": [{"from": sender, "id": msg_id, "type": "text", "text": {"body": text}}]}}]}]}
+
+
+def wa_post(client, body, secret=WA_SECRET):
+    raw = json.dumps(body).encode()
+    sig = "sha256=" + hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
+    return client.post("/whatsapp/webhook", content=raw, headers={"X-Hub-Signature-256": sig, "Content-Type": "application/json"})
+
+
+def test_whatsapp_messages_make_a_contact_get_an_answer_and_are_kept_once(admin, monkeypatch):
+    out = make_company(admin, "WA Homes", "real_estate")
+    owner = owner_client(out["link"])
+    assert owner.put("/api/settings/whatsapp", json={"phone_number_id": "1234567", "token": "EAAG-token", "template": "booking_reminder"}).status_code == 200
+    assert admin.get("/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=verify-me&hub.challenge=42").text == "42"
+    assert admin.get("/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=wrong&hub.challenge=42").status_code == 403
+
+    from app import whatsapp
+    from app.security import decrypt
+
+    sent = []
+    monkeypatch.setattr(whatsapp, "_post", lambda company, body: (sent.append((decrypt(company.wa_token), body)) or (True, "wamid.out")))
+    body = wa_body("1234567", "971555000111", "Do you have 1 bed in JVC?")
+    assert wa_post(admin, body, secret="wrong").status_code == 401
+    assert wa_post(admin, body).status_code == 200
+    assert wa_post(admin, body).status_code == 200   # Meta sends it again: kept once
+    assert len(sent) == 1 and sent[0][0] == "EAAG-token" and sent[0][1]["to"] == "971555000111"
+    inbox = owner.get("/api/inbox").json()["conversations"]
+    wa = [c for c in inbox if c["name"] == "Reem"][0]
+    msgs = owner.get(f"/api/inbox/{wa['id']}").json()["messages"]
+    assert [m["role"] for m in msgs] == ["customer", "ai"] and msgs[1]["status"] == "sent"
+    person = owner.get(f"/api/contacts?q=Reem").json()["contacts"][0]
+    assert person["phone"] == "+971555000111" and person["source"] == "whatsapp"
+    # the token is never shown back
+    assert "EAAG" not in json.dumps(owner.get("/api/settings").json())
+
+
+def test_reminders_go_out_on_whatsapp_once_for_real_companies(admin, monkeypatch):
+    out = make_company(admin, "Remind Clinic", "clinic", demo=False, email="owner@remind.test")
+    owner = owner_client(out["link"])
+    owner.put("/api/settings/whatsapp", json={"phone_number_id": "999", "token": "tok", "template": "booking_reminder"})
+    from app import jobs, schedule, whatsapp
+
+    company = company_row(out["id"])
+    soon = schedule.now(company) + timedelta(hours=3)
+    day = soon.date()
+    spans = schedule.spans(company, day)
+    if not spans:
+        pytest.skip("closed tomorrow at this hour")
+    from app.db import session
+    from app.models import Company
+
+    sent = []
+    monkeypatch.setattr(whatsapp, "send_template", lambda c, to, name, lang, params: (sent.append((to, name, params)) or (True, "id")))
+    with session() as db:
+        c = db.get(Company, out["id"])
+        c.hours = {str(day.weekday()): [["00:00", "23:59"]]}
+        c.slot_minutes = 30
+        t = f"{soon.hour:02d}:{0 if soon.minute < 30 else 30:02d}"
+        made = schedule.book(db, c, name="Mona Ali", phone="0501231234", day=day.isoformat(), time_text=t, what="check-up")
+        assert made["ok"], made
+    assert jobs.send_reminders() == 1
+    assert jobs.send_reminders() == 0
+    assert sent[0][0] == "971501231234" and sent[0][1] == "booking_reminder" and sent[0][2][0] == "Mona"
+
+
+# ------------------------------------------------------------------ the team and settings
+
+def test_owner_invites_staff_and_staff_cannot_change_settings(admin):
+    out = make_company(admin, "Team Cars", "cars")
+    owner = owner_client(out["link"])
+    link = owner.post("/api/team", json={"email": "ali@teamcars.test", "name": "Ali"}).json()["link"]
+    staff = owner_client(link)
+    assert staff.get("/auth/me").json()["user"]["role"] == "staff"
+    assert staff.get("/api/contacts").status_code == 200
+    s = owner.get("/api/settings").json()["business"]
+    assert staff.put("/api/settings", json={**s, "name": "Mine now"}).status_code == 403
+    assert staff.post("/api/auth/password", json={"new": "x"}).status_code in (404, 405)
+    assert staff.post("/auth/password", json={"new": "a-good-password"}).status_code == 200
+    from app.main import app
+
+    with TestClient(app, base_url="https://testserver") as fresh:
+        assert fresh.post("/auth/login", json={"email": "ali@teamcars.test", "password": "a-good-password"}).status_code == 200
+
+
+def test_settings_hours_and_people_reach_the_agents(admin):
+    out = make_company(admin, "Hours Salon", "salon")
+    owner = owner_client(out["link"])
+    s = owner.get("/api/settings").json()["business"]
+    s |= {"hours": {"0": [["10:00", "14:00"]], "5": [["bad", "x"]]}, "resources": ["Amira", " "], "knowledge": "Parking: free at the back."}
+    assert owner.put("/api/settings", json=s).status_code == 200
+    from app import prompts
+
+    company = company_row(out["id"])
+    assert company.hours == {"0": [["10:00", "14:00"]]} and company.resources == ["Amira"]
+    facts = prompts.facts(company)
+    assert "Monday 10 AM to 2 PM" in facts and "Amira" in facts and "Parking: free at the back." in facts
+
+
+def test_contacts_import_export_and_pipeline_moves(admin):
+    out = make_company(admin, "Import Homes", "real_estate")
+    owner = owner_client(out["link"])
+    r = owner.post("/api/contacts/import", json={"csv": "name,phone,area\nZed,0501112222,JVC\nAhmed Al Mansoori,+971501234501,\n,,\n"}).json()
+    assert (r["added"], r["updated"], r["skipped"]) == (1, 1, 1)
+    zed = owner.get("/api/contacts?q=Zed").json()["contacts"][0]
+    assert zed["details"] == {"area": "JVC"}
+    assert owner.patch(f"/api/contacts/{zed['id']}", json={"stage": "viewing"}).status_code == 200
+    lanes = {l["key"]: l for l in owner.get("/api/pipeline").json()["stages"]}
+    assert any(c["id"] == zed["id"] for c in lanes["viewing"]["contacts"])
+    assert "Zed" in owner.get("/api/contacts.csv").text
+    assert owner.post("/api/contacts", json={"name": "Twin", "phone": "050 111 2222"}).status_code == 409

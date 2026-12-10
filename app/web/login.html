@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Sign in</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/ui.css">
+  <style>
+    body { display: grid; place-items: center; min-height: 100vh; padding: 16px; }
+    .box { width: min(400px, 100%); padding: 28px; display: grid; gap: 14px; }
+    .box h1 { font-size: 22px; }
+    .bad { color: var(--hot); font-size: 14px; }
+  </style>
+</head>
+<body>
+  <form class="card box" id="form">
+    <div><h1>Sign in</h1><p class="muted small" style="margin:4px 0 0">Your CRM and AI agents.</p></div>
+    <p class="bad" id="msg" hidden></p>
+    <label class="f">Email<input name="email" type="email" autocomplete="username" required></label>
+    <label class="f">Password<input name="password" type="password" autocomplete="current-password" required></label>
+    <button class="btn primary" type="submit">Sign in</button>
+    <p class="muted small" style="margin:0">Got a demo link? Just open it: it signs you in.</p>
+  </form>
+  <script type="module">
+    const form = document.getElementById("form"), msg = document.getElementById("msg");
+    if (new URLSearchParams(location.search).has("expired")) { msg.textContent = "That link has expired. Ask for a new one, or sign in."; msg.hidden = false; }
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      msg.hidden = true;
+      const body = Object.fromEntries(new FormData(form).entries());
+      try {
+        const r = await fetch("/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.detail || "Could not sign in.");
+        location.href = d.go || "/app";
+      } catch (err) {
+        msg.textContent = err.message;
+        msg.hidden = false;
+      }
+    });
+  </script>
+</body>
+</html>

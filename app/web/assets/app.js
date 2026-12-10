@@ -1,0 +1,873 @@
+// The dashboard: one page app behind a sidebar. Hash routes: #overview, #contact/12, #inbox/3 ...
+
+const ICONS = {
+  home: '<path d="M3 11 12 4l9 7"/><path d="M5 10v10h14V10"/>',
+  board: '<rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/>',
+  people: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6"/>',
+  chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/>',
+  phone: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2Z"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  check: '<path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/>',
+  tag: '<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8Z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
+  bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 20a2 2 0 0 0 4 0"/>',
+  team: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>',
+  building: '<rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M9 8h1M14 8h1M9 12h1M14 12h1M10 21v-4h4v4"/>',
+  plug: '<path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0Z"/><path d="M12 18v4"/>',
+  mic: '<path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+  note: '<path d="M4 4h16v12l-4 4H4Z"/><path d="M16 20v-4h4"/>',
+  star: '<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9Z"/>',
+};
+const icon = (name) => {
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("viewBox", "0 0 24 24");
+  s.setAttribute("class", "i");
+  s.innerHTML = ICONS[name] || "";
+  return s;
+};
+const $ = (id) => document.getElementById(id);
+const LEAD = { hot: "Hot", follow_up: "Follow up", cold: "Cold", "": "Not marked" };
+const SOURCE = { call: "Call", chat: "Website chat", whatsapp: "WhatsApp", form: "Form", manual: "Added by hand", import: "Import", walk_in: "Walk-in", referral: "Referral" };
+const KIND_ICON = { call: "phone", chat: "chat", whatsapp: "chat", booking: "calendar", note: "note", stage: "board", task: "check", created: "star" };
+const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+const S = { me: null, poll: null };
+
+// ---------------------------------------------------------------- small tools
+
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "html") el.innerHTML = v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid == null || kid === false) continue;
+    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+const btn = (label, onclick, cls = "") => h("button", { type: "button", class: `btn ${cls}`, onclick }, label);
+const pill = (text, cls = "") => h("span", { class: `pill ${cls}` }, text);
+const leadPill = (k) => pill(LEAD[k || ""] || k, k || "");
+
+async function api(path, method = "GET", body) {
+  const opts = { method, headers: {} };
+  if (body !== undefined || method !== "GET") {
+    opts.headers["Content-Type"] = "application/json";
+    opts.body = JSON.stringify(body ?? {});
+  }
+  const res = await fetch(path, opts);
+  if (res.status === 401) { location.href = "/login"; throw new Error("Please sign in."); }
+  if (!res.ok) {
+    let why = `The server said ${res.status}.`;
+    try {
+      const d = (await res.json()).detail;
+      why = typeof d === "string" ? d : Array.isArray(d) ? d.map((x) => `${(x.loc || []).slice(-1)[0]}: ${x.msg}`).join(", ") : why;
+    } catch { /* no words came back */ }
+    throw new Error(why);
+  }
+  return res.headers.get("content-type")?.includes("json") ? res.json() : res.text();
+}
+
+let flashTimer;
+function flash(msg, bad = false) {
+  const f = $("flash");
+  f.textContent = msg;
+  f.classList.toggle("bad", bad);
+  f.hidden = false;
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => (f.hidden = true), 4500);
+}
+
+async function act(fn, done) {
+  try {
+    const out = await fn();
+    if (done) flash(done);
+    await render();
+    return out;
+  } catch (e) {
+    flash(e.message, true);
+  }
+}
+
+function when(iso, withTime = true) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (isNaN(d)) return "";
+  const opts = withTime ? { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" } : { day: "numeric", month: "short", year: "numeric" };
+  return d.toLocaleString(undefined, opts);
+}
+function ago(iso) {
+  if (!iso) return "";
+  const s = (Date.now() - new Date(iso)) / 1000;
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  if (s < 86400 * 7) return `${Math.floor(s / 86400)}d ago`;
+  return when(iso, false);
+}
+function money(n) {
+  const cur = S.me?.company?.currency || "AED";
+  if (!n) return "";
+  if (n >= 1e6) return `${cur} ${(n / 1e6).toFixed(n % 1e6 ? 2 : 0).replace(/\.?0+$/, "")}M`;
+  return `${cur} ${Number(n).toLocaleString()}`;
+}
+function length(sec) {
+  if (sec == null) return "";
+  return sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m ${sec % 60}s`;
+}
+const W = () => S.me.company.words;
+const stages = () => S.me.company.stages;
+const stageLabel = (k) => (stages().find((s) => s.key === k) || {}).label || k;
+const copy = async (text, what = "Copied.") => {
+  try { await navigator.clipboard.writeText(text); flash(what); } catch { prompt("Copy this:", text); }
+};
+const waLink = (phone, text = "") => `https://wa.me/${String(phone).replace(/\D/g, "")}${text ? `?text=${encodeURIComponent(text)}` : ""}`;
+
+function panel(title, kids, link) {
+  return h("section", { class: "panel" },
+    h("h2", {}, title, link ? h("a", { href: link[1] }, link[0]) : null),
+    ...(Array.isArray(kids) ? (kids.length ? kids : [h("div", { class: "blank" }, "Nothing here yet.")]) : [kids]));
+}
+
+// ---------------------------------------------------------------- dialogs
+
+function field(label, input, hint) {
+  return h("label", { class: "f" }, label, input, hint ? h("small", {}, hint) : null);
+}
+function input(name, value = "", attrs = {}) {
+  return h("input", { name, value: value ?? "", ...attrs });
+}
+function select(name, options, value) {
+  const s = h("select", { name });
+  for (const [v, label] of options) s.append(h("option", { value: v, selected: String(v) === String(value ?? "") }, label));
+  return s;
+}
+
+// open a form dialog; onSubmit(values, form) may throw to keep it open
+function dialog(title, kids, onSubmit, okLabel = "Save") {
+  const d = $("dialog"), f = $("form");
+  f.replaceChildren(h("h2", {}, title), ...kids,
+    h("div", { class: "row-btns" }, btn(onSubmit ? "Cancel" : "Close", () => d.close()), onSubmit ? h("button", { type: "submit", class: "btn primary" }, okLabel) : null));
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    if (!onSubmit) return d.close();
+    const values = Object.fromEntries(new FormData(f).entries());
+    const ok = f.querySelector('button[type="submit"]');
+    ok.disabled = true;
+    try {
+      await onSubmit(values, f);
+      d.close();
+    } catch (err) {
+      flash(err.message, true);
+    } finally {
+      ok.disabled = false;
+    }
+  };
+  d.showModal();
+  return f;
+}
+
+// ---------------------------------------------------------------- shell
+
+function navItems() {
+  const items = [];
+  if (S.me.company) {
+    const w = W();
+    items.push(["overview", "Overview", "home"], ["pipeline", "Pipeline", "board"], ["contacts", w.contacts, "people"],
+      ["inbox", "Inbox", "chat"], ["calls", "AI calls", "phone"], ["calendar", w.bookings, "calendar"], ["tasks", "Follow-ups", "check"],
+      ["items", w.items, "tag"], ["reminders", "Reminders", "bell"], ["team", "Team", "team"], ["settings", "Settings", "gear"]);
+  }
+  if (S.me.user.role === "super") items.push(["group", "Platform"], ["admin", "Companies", "building"], ["platform", "Connections", "plug"]);
+  return items;
+}
+
+function drawShell() {
+  const c = S.me.company;
+  $("logo").replaceChildren(icon(c ? "mic" : "building"));
+  $("company").textContent = c ? c.name : S.me.brand;
+  $("niche").textContent = c ? c.niche_label : "Platform admin";
+  $("public-page").hidden = !c;
+  if (c) $("public-page").href = `/c/${c.slug}`;
+  $("password").textContent = S.me.user.has_password ? "Change password" : "Set a password";
+  const nav = $("nav");
+  nav.replaceChildren(...navItems().map(([key, label, ic]) => key === "group"
+    ? h("div", { class: "group" }, label)
+    : h("a", { href: `#${key}`, "data-page": key }, icon(ic), h("span", {}, label), h("i", { class: "count", id: `n-${key}`, hidden: true }))));
+  const bands = [];
+  if (S.me.user.role === "super" && c) {
+    bands.push(h("div", { class: "demo-band as-band" }, `You are looking at ${c.name} as the platform admin.`,
+      btn("Back to all companies", () => act(async () => { await api("/admin/close", "POST"); await load(); location.hash = "#admin"; }), "small")));
+  }
+  if (c?.is_demo) {
+    bands.push(h("div", { class: "demo-band" },
+      h("span", {}, `This is a demo with sample data. Talk to ${c.agent_name}, the AI agent, on `, h("a", { href: `/c/${c.slug}`, target: "_blank" }, "your AI agents page"),
+        ": every call and chat lands here."), h("a", { class: "btn small", href: `/c/${c.slug}`, target: "_blank" }, "Try the AI agents")));
+  }
+  $("bands").replaceChildren(...bands);
+}
+
+async function counts() {
+  if (!S.me.company) return;
+  try {
+    const o = await api("/api/overview");
+    const set = (k, n) => { const el = $(`n-${k}`); if (el) { el.textContent = n; el.hidden = !n; } };
+    set("inbox", o.stats.unread);
+    set("tasks", o.stats.tasks_open);
+  } catch { /* the badge can wait */ }
+}
+
+async function load() {
+  S.me = await api("/auth/me");
+  drawShell();
+}
+
+const PAGES = {};
+async function render() {
+  clearInterval(S.poll);
+  const [key, arg] = (location.hash.slice(1) || "").split("?")[0].split("/");
+  let page = PAGES[key] ? key : (S.me.company ? "overview" : "admin");
+  if (!S.me.company && !["admin", "platform"].includes(page)) page = "admin";
+  if (page === "welcome") page = "overview";
+  document.querySelectorAll("#nav a").forEach((a) => a.classList.toggle("on", a.dataset.page === (page === "contact" ? "contacts" : page)));
+  const view = { title: "", sub: "", actions: [], body: [] };
+  try {
+    await PAGES[page](view, arg);
+  } catch (e) {
+    view.body = [h("div", { class: "panel" }, h("div", { class: "blank" }, e.message))];
+  }
+  $("title").textContent = view.title;
+  $("sub").textContent = view.sub;
+  $("actions").replaceChildren(...view.actions);
+  $("page").replaceChildren(...[view.body].flat());
+  document.title = `${view.title} - ${S.me.company?.name || S.me.brand}`;
+  counts();
+}
+
+// ---------------------------------------------------------------- overview
+
+PAGES.overview = async (v) => {
+  const o = await api("/api/overview");
+  const w = W();
+  v.title = "Overview";
+  v.sub = o.today_said;
+  v.actions = [btn(`Add ${w.contact.toLowerCase()}`, () => contactDialog()), btn(`Book a ${w.booking.toLowerCase()}`, () => bookingDialog(), "primary")];
+  const st = o.stats;
+  const tile = (n, label) => h("div", { class: "stat" }, h("b", {}, n ?? 0), h("span", {}, label));
+  const max = Math.max(1, ...o.pipeline.map((p) => p.count));
+  const welcome = location.hash === "#welcome" ? h("div", { class: "panel", style: "margin-bottom:16px" },
+    h("h2", {}, `Welcome. This is how ${S.me.company.name} could run with AI agents.`),
+    h("ol", { class: "soft", style: "margin:0;padding-left:20px;display:grid;gap:4px" },
+      h("li", {}, "Open ", h("a", { href: `/c/${S.me.company.slug}`, target: "_blank" }, "the AI agents page"), ` and talk to ${S.me.company.agent_name}: ask about prices, book a ${w.booking.toLowerCase()}.`),
+      h("li", {}, "Come back here: the call or chat is in ", h("a", { href: "#calls" }, "AI calls"), " or ", h("a", { href: "#inbox" }, "Inbox"),
+        `, the person in `, h("a", { href: "#contacts" }, w.contacts), ", and the booking in ", h("a", { href: "#calendar" }, w.bookings), "."),
+      h("li", {}, "Every lead is marked hot, follow up or cold, with the next step as a follow-up."))) : null;
+  v.body = [
+    welcome,
+    h("div", { class: "stats" },
+      tile(st.new_week, `New ${w.contacts.toLowerCase()} this week`), tile(st.hot, "Hot right now"),
+      tile(st.calls_week, "AI calls this week"), tile(st.bookings_week, `${w.bookings} this week`),
+      tile(st.ai_booked_week, "Booked by the AI"), tile(st.unread, "Unread messages"), tile(st.tasks_open, "Open follow-ups")),
+    h("div", { class: "cols" },
+      h("div", { class: "stack" },
+        panel("Pipeline", h("div", { class: "funnel" }, ...o.pipeline.map((p) => h("div", { class: "st" },
+          h("span", {}, p.label), h("div", { class: "track" }, h("div", { class: "fill", style: `width:${(p.count / max) * 100}%` })),
+          h("span", { class: "n" }, `${p.count}${p.value ? " / " + money(p.value) : ""}`)))), ["Open the board", "#pipeline"]),
+        panel("Latest activity", o.activity.map((a) => h("div", { class: `item ${a.contact_id ? "link" : ""}`, onclick: () => a.contact_id && (location.hash = `#contact/${a.contact_id}`) },
+          h("span", { class: "dot" }, icon(KIND_ICON[a.kind] || "note")),
+          h("div", { class: "grow" }, h("div", { class: "t" }, a.contact || "Someone"), h("div", { class: "s" }, a.text)),
+          h("span", { class: "m nowrap" }, ago(a.at)))))),
+      h("div", { class: "stack" },
+        panel(`Today's ${w.bookings.toLowerCase()}`, o.today.map((b) => bookingRow(b)), ["Calendar", "#calendar"]),
+        panel("Follow-ups to do", o.tasks.map((t) => taskRow(t)), ["All follow-ups", "#tasks"]))),
+  ];
+};
+
+function bookingRow(b) {
+  return h("div", { class: `item ${b.contact_id ? "link" : ""}`, onclick: () => b.contact_id && (location.hash = `#contact/${b.contact_id}`) },
+    h("span", { class: "when" }, b.time_said),
+    h("div", { class: "grow" }, h("div", { class: "t" }, b.name || "Someone", b.status !== "booked" ? pill(b.status.replace("_", " "), b.status) : null),
+      h("div", { class: "s" }, [b.what, b.with].filter(Boolean).join(" with ")), h("div", { class: "m" }, `${b.phone}  ${b.source !== "manual" ? "booked by AI " + b.source : ""}`)));
+}
+
+function taskRow(t) {
+  return h("div", { class: "item" },
+    h("input", { type: "checkbox", style: "width:auto;margin-top:4px", checked: t.status === "done",
+      onchange: (e) => act(() => api(`/api/tasks/${t.id}/${e.target.checked ? "done" : "open"}`, "POST"), e.target.checked ? "Done." : "Opened again.") }),
+    h("div", { class: "grow" },
+      h("div", { class: "t" }, t.title, t.late ? pill("Late", "hot") : null),
+      h("div", { class: "m" }, t.contact ? h("a", { href: `#contact/${t.contact_id}` }, t.contact) : null, t.due_at ? `  due ${when(t.due_at)}` : "", `  ${SOURCE[t.source] ? "from " + SOURCE[t.source].toLowerCase() : ""}`)));
+}
+
+// ---------------------------------------------------------------- pipeline
+
+PAGES.pipeline = async (v) => {
+  const d = await api("/api/pipeline");
+  v.title = "Pipeline";
+  v.sub = "Drag a card to move it to the next stage.";
+  v.actions = [btn(`Add ${W().contact.toLowerCase()}`, () => contactDialog(), "primary")];
+  const board = h("div", { class: "board" });
+  for (const s of d.stages) {
+    const total = s.contacts.reduce((n, c) => n + (c.value || 0), 0);
+    const lane = h("div", { class: "lane", "data-stage": s.key },
+      h("h3", {}, h("span", {}, `${s.label}  ${s.contacts.length}`), h("span", {}, money(total))),
+      ...s.contacts.map((c) => h("div", { class: "deal", draggable: "true", "data-id": c.id,
+        ondragstart: (e) => e.dataTransfer.setData("text/plain", String(c.id)), onclick: () => (location.hash = `#contact/${c.id}`) },
+      h("b", {}, c.name || c.phone), h("div", { class: "s" }, c.interest || ""),
+      h("div", { class: "m" }, leadPill(c.lead_status), h("span", {}, money(c.value) || ago(c.last_activity_at))))));
+    lane.addEventListener("dragover", (e) => { e.preventDefault(); lane.classList.add("over"); });
+    lane.addEventListener("dragleave", () => lane.classList.remove("over"));
+    lane.addEventListener("drop", (e) => {
+      e.preventDefault();
+      lane.classList.remove("over");
+      const id = e.dataTransfer.getData("text/plain");
+      if (id) act(() => api(`/api/contacts/${id}`, "PATCH", { stage: s.key }), `Moved to ${s.label}.`);
+    });
+    board.append(lane);
+  }
+  v.body = [board];
+};
+
+// ---------------------------------------------------------------- contacts
+
+PAGES.contacts = async (v) => {
+  const w = W();
+  const q = new URLSearchParams(location.hash.split("?")[1] || "");
+  const params = new URLSearchParams({ q: q.get("q") || "", stage: q.get("stage") || "", lead: q.get("lead") || "", source: q.get("source") || "", page: q.get("page") || "1" });
+  const d = await api(`/api/contacts?${params}`);
+  v.title = w.contacts;
+  v.sub = `${d.total} in all`;
+  v.actions = [h("a", { class: "btn", href: "/api/contacts.csv" }, "Export"), btn("Import", importDialog), btn(`Add ${w.contact.toLowerCase()}`, () => contactDialog(), "primary")];
+  const go = (k, val) => { params.set(k, val); params.set("page", "1"); location.hash = `#contacts?${params}`; };
+  const search = input("q", params.get("q"), { placeholder: "Search name, phone, email", type: "search" });
+  search.addEventListener("change", () => go("q", search.value));
+  const filters = h("div", { class: "filters" }, search,
+    select("stage", [["", "All stages"], ...stages().map((s) => [s.key, s.label])], params.get("stage")),
+    select("lead", [["", "Hot, follow up, cold"], ["hot", "Hot"], ["follow_up", "Follow up"], ["cold", "Cold"]], params.get("lead")),
+    select("source", [["", "Any source"], ...Object.entries(SOURCE)], params.get("source")));
+  filters.querySelectorAll("select").forEach((s) => s.addEventListener("change", () => go(s.name, s.value)));
+  const rows = d.contacts.map((c) => h("tr", { class: "link", onclick: () => (location.hash = `#contact/${c.id}`) },
+    h("td", {}, h("b", {}, c.name || "No name"), h("div", { class: "muted small" }, c.phone)),
+    h("td", { class: "soft" }, c.interest),
+    h("td", {}, stageLabel(c.stage)), h("td", {}, leadPill(c.lead_status)), h("td", { class: "nowrap" }, money(c.value)),
+    h("td", { class: "soft small" }, SOURCE[c.source] || c.source), h("td", { class: "muted small nowrap" }, ago(c.last_activity_at))));
+  const pages = d.pages > 1 ? h("div", { class: "row-btns", style: "margin-top:12px" },
+    btn("Previous", () => go("page", Math.max(1, d.page - 1)), "small"), h("span", { class: "muted small" }, `Page ${d.page} of ${d.pages}`),
+    btn("Next", () => go("page", Math.min(d.pages, d.page + 1)), "small")) : null;
+  v.body = [filters, h("div", { class: "card tablewrap" }, rows.length ? h("table", { class: "t" },
+    h("thead", {}, h("tr", {}, ...["Name", "Wants", "Stage", "Lead", "Value", "Came from", "Last"].map((x) => h("th", {}, x)))),
+    h("tbody", {}, ...rows)) : h("div", { class: "blank" }, "No one matches.")), pages];
+};
+
+function contactDialog(c = null) {
+  const w = W();
+  const fields = S.me.company.contact_fields;
+  dialog(c ? `Edit ${c.name || w.contact.toLowerCase()}` : `Add a ${w.contact.toLowerCase()}`, [
+    h("div", { class: "grid2" }, field("Name", input("name", c?.name, { required: !c })), field("Phone", input("phone", c?.phone, { placeholder: "050 123 4567" }))),
+    h("div", { class: "grid2" }, field("Email", input("email", c?.email, { type: "email" })), field(`Value (${S.me.company.currency})`, input("value", c?.value || "", { type: "number", min: 0 }))),
+    field("What they want", input("interest", c?.interest)),
+    h("div", { class: "grid2" }, field("Stage", select("stage", stages().map((s) => [s.key, s.label]), c?.stage || stages()[0].key)),
+      field("Lead", select("lead_status", [["", "Not marked"], ["hot", "Hot"], ["follow_up", "Follow up"], ["cold", "Cold"]], c?.lead_status))),
+    h("div", { class: "grid2" }, ...fields.map((f) => field(f.label, input(`d_${f.key}`, c?.details?.[f.key], { placeholder: f.hint || "" })))),
+    field("Notes", h("textarea", { name: "notes" }, c?.notes || "")),
+    c ? h("label", { class: "check" }, h("input", { type: "checkbox", name: "do_not_call", checked: c.do_not_call }), "Do not call (they asked not to be called)") : null,
+  ], async (val) => {
+    const details = {};
+    for (const f of fields) if (val[`d_${f.key}`]) details[f.key] = val[`d_${f.key}`];
+    const body = { name: val.name, phone: val.phone, email: val.email, interest: val.interest, notes: val.notes, stage: val.stage,
+      lead_status: val.lead_status, value: Number(val.value || 0), details };
+    if (c) {
+      body.do_not_call = !!val.do_not_call;
+      await api(`/api/contacts/${c.id}`, "PATCH", body);
+      flash("Saved.");
+      await render();
+    } else {
+      const out = await api("/api/contacts", "POST", body);
+      flash("Added.");
+      location.hash = `#contact/${out.id}`;
+    }
+  });
+}
+
+function importDialog() {
+  const file = h("input", { type: "file", accept: ".csv,text/csv" });
+  const text = h("textarea", { name: "csv", placeholder: "name,phone,email,interest\nAhmed,0501234567,,2 bed in Marina" });
+  file.addEventListener("change", async () => { if (file.files[0]) text.value = await file.files[0].text(); });
+  dialog(`Import ${W().contacts.toLowerCase()}`, [
+    h("p", { class: "soft small", style: "margin:0" }, "A CSV file with a header row. Columns used: name, phone, email, interest, and any field name shown on a contact. People already here (same phone) are updated, not doubled."),
+    file, text,
+  ], async (val) => {
+    const out = await api("/api/contacts/import", "POST", { csv: val.csv });
+    flash(`${out.added} added, ${out.updated} updated, ${out.skipped} skipped.`);
+    await render();
+  }, "Import");
+}
+
+// ---------------------------------------------------------------- one contact
+
+PAGES.contact = async (v, id) => {
+  const d = await api(`/api/contacts/${id}`);
+  const c = d.contact, w = W();
+  v.title = c.name || c.phone || w.contact;
+  v.sub = [c.phone, c.email, `${w.contact} since ${when(c.created_at, false)}`].filter(Boolean).join("  ");
+  v.actions = [
+    btn("AI call", () => callDialog(c, d), d.can_call ? "primary" : ""),
+    c.phone ? h("a", { class: "btn", href: waLink(c.phone), target: "_blank", rel: "noopener" }, "WhatsApp") : null,
+    btn(`Book ${w.booking.toLowerCase()}`, () => bookingDialog({ name: c.name, phone: c.phone, what: c.interest })),
+    btn("Edit", () => contactDialog(c)),
+  ].filter(Boolean);
+  const kv = (k, val) => val ? h("div", { class: "kv" }, h("span", {}, k), h("span", {}, val)) : null;
+  const stageSel = select("stage", stages().map((s) => [s.key, s.label]), c.stage);
+  stageSel.addEventListener("change", () => act(() => api(`/api/contacts/${c.id}`, "PATCH", { stage: stageSel.value }), "Stage changed."));
+  const leadSel = select("lead", [["", "Not marked"], ["hot", "Hot"], ["follow_up", "Follow up"], ["cold", "Cold"]], c.lead_status);
+  leadSel.addEventListener("change", () => act(() => api(`/api/contacts/${c.id}`, "PATCH", { lead_status: leadSel.value }), "Saved."));
+  const ownerSel = select("owner", [["0", "Nobody"], ...d.team.map((t) => [t.id, t.name])], c.owner_id || 0);
+  ownerSel.addEventListener("change", () => act(() => api(`/api/contacts/${c.id}`, "PATCH", { owner_id: Number(ownerSel.value) }), "Saved."));
+  const note = h("textarea", { placeholder: "Add a note for the team", style: "min-height:60px" });
+  const facts = panel("Details", h("div", { class: "facts" },
+    field("Stage", stageSel), h("div", { class: "grid2" }, field("Lead", leadSel), field("Looked after by", ownerSel)),
+    kv("Wants", c.interest), kv("Value", money(c.value)), kv("Came from", SOURCE[c.source] || c.source),
+    ...S.me.company.contact_fields.map((f) => kv(f.label, c.details[f.key])),
+    c.do_not_call ? pill("Do not call", "hot") : null,
+    c.notes ? h("div", { class: "soft small", style: "white-space:pre-wrap" }, c.notes) : null,
+    note, h("div", { class: "row-btns" },
+      btn("Add note", () => note.value.trim() && act(() => api(`/api/contacts/${c.id}/notes`, "POST", { text: note.value }), "Note added."), "small"),
+      btn("Add follow-up", () => taskDialog(c), "small"),
+      S.me.user.role !== "staff" ? btn("Delete", () => confirm(`Delete ${c.name || "this contact"} and their history?`) &&
+        act(async () => { await api(`/api/contacts/${c.id}`, "DELETE"); location.hash = "#contacts"; }, "Deleted."), "small danger") : null)));
+  const left = h("div", { class: "stack" }, facts,
+    panel("Follow-ups", d.tasks.map(taskRow)),
+    panel(w.bookings, d.bookings.map((b) => h("div", { class: "item" },
+      h("span", { class: "when" }, b.time_said), h("div", { class: "grow" }, h("div", { class: "t" }, b.day_said, pill(b.status.replace("_", " "), b.status)),
+        h("div", { class: "s" }, [b.what, b.with].filter(Boolean).join(" with ")))))));
+  const right = h("div", { class: "stack" },
+    d.calls.length ? panel("Calls", d.calls.map(callRow)) : null,
+    d.conversations.length ? panel("Chats", d.conversations.map((x) => h("div", { class: "item link", onclick: () => (location.hash = `#inbox/${x.id}`) },
+      h("span", { class: "dot" }, icon("chat")), h("div", { class: "grow" }, h("div", { class: "t" }, x.channel === "whatsapp" ? "WhatsApp" : "Website chat"))))) : null,
+    panel("Timeline", h("div", { class: "list timeline" }, ...(d.timeline.length ? d.timeline.map((a) => h("div", { class: "item" },
+      h("span", { class: "dot" }, icon(KIND_ICON[a.kind] || "note")), h("div", { class: "grow" }, h("div", { class: "s", style: "white-space:pre-wrap" }, a.text)),
+      h("span", { class: "m nowrap" }, ago(a.at)))) : [h("div", { class: "blank" }, "Nothing yet.")]))));
+  v.body = [h("div", { class: "person" }, left, right)];
+};
+
+function callDialog(c, d) {
+  if (!d.can_call) return flash(d.call_problem, true);
+  const w = W();
+  const presets = [
+    `Follow up on their enquiry about ${c.interest || "what they asked"} and book a ${w.booking.toLowerCase()} if they want one.`,
+    `Confirm their ${w.booking.toLowerCase()} and answer any questions.`,
+    "They did not answer our messages: check if they are still interested, and save what they want now.",
+  ];
+  const purpose = h("textarea", { name: "purpose", required: true }, presets[0]);
+  dialog(`AI call to ${c.name || c.phone}`, [
+    h("p", { class: "soft small", style: "margin:0" }, `${S.me.company.agent_name} calls ${c.phone} now. Tell the agent why it is calling. The summary and lead mark land on this page after the call.`),
+    h("div", { class: "times" }, ...presets.map((p, i) => h("button", { type: "button", onclick: () => (purpose.value = p) }, ["Follow up", "Confirm", "Check interest"][i]))),
+    field("Why the agent is calling", purpose),
+  ], async (val) => {
+    await api(`/api/contacts/${c.id}/call`, "POST", { purpose: val.purpose });
+    flash("Calling now.");
+    await render();
+  }, "Call now");
+}
+
+function callRow(c) {
+  const head = h("div", { class: "t" }, c.caller_name || c.caller_phone || c.from || (c.direction === "web" ? "Web caller" : "Caller"),
+    c.lead_status ? leadPill(c.lead_status) : pill(c.ended ? "Reading the call..." : "On the call"), c.booked ? pill(`${W().booking} booked`, "ok") : null,
+    pill({ inbound: "Called in", outbound: "AI called them", web: "Web call" }[c.direction] || c.direction, "brand"));
+  const extra = [];
+  if (c.transcript) extra.push(h("details", {}, h("summary", { class: "small" }, "Read the call"), h("div", { class: "soft small", style: "white-space:pre-wrap;margin-top:6px" }, c.transcript)));
+  if (c.recording_url) extra.push(h("audio", { controls: true, preload: "none", src: c.recording_url, style: "width:100%;margin-top:6px" }));
+  return h("div", { class: "item" }, h("span", { class: "dot" }, icon("phone")),
+    h("div", { class: "grow" }, head,
+      c.purpose ? h("div", { class: "m" }, `Purpose: ${c.purpose}`) : null,
+      h("div", { class: "s" }, c.summary || c.reason || ""),
+      c.next_step ? h("div", { class: "s" }, h("b", {}, "Next: "), c.next_step) : null,
+      h("div", { class: "m" }, [when(c.started_at), length(c.duration_sec)].filter(Boolean).join("  "),
+        c.contact_id ? h("a", { href: `#contact/${c.contact_id}`, style: "margin-left:8px" }, "Open contact") : null),
+      ...extra));
+}
+
+// ---------------------------------------------------------------- inbox
+
+PAGES.inbox = async (v, id) => {
+  const d = await api("/api/inbox");
+  v.title = "Inbox";
+  v.sub = `Website chat${d.whatsapp ? " and WhatsApp" : ""}. The AI answers until a person replies.`;
+  const openId = Number(id) || d.conversations[0]?.id;
+  const list = h("div", { class: "threads" }, ...(d.conversations.length ? d.conversations.map((x) =>
+    h("div", { class: `thread ${x.id === openId ? "on" : ""}`, onclick: () => (location.hash = `#inbox/${x.id}`) },
+      h("div", { class: "t" }, h("span", {}, x.name), x.unread ? h("span", { class: "u" }, x.unread) : h("span", { class: "muted small" }, ago(x.at))),
+      h("div", { class: "s" }, x.last),
+      h("div", { class: "row-btns" }, pill(x.channel === "whatsapp" ? "WhatsApp" : "Website", x.channel === "whatsapp" ? "ok" : "brand"), x.ai_on ? pill("AI answering") : pill("Person answering", "follow_up"))))
+    : [h("div", { class: "blank" }, d.whatsapp ? "No chats yet." : "No chats yet. Add the chat code to the website, or connect WhatsApp in Settings.")]));
+  const talk = h("div", { class: "talk" });
+  v.body = [h("div", { class: "card inbox" }, list, talk)];
+  if (openId) await drawThread(talk, openId);
+  S.poll = setInterval(async () => { if (openId && !document.hidden) await drawThread(talk, openId, true); }, 8000);
+};
+
+async function drawThread(talk, id, quiet = false) {
+  const keep = talk.querySelector("textarea")?.value || "";
+  const d = await api(`/api/inbox/${id}`);
+  const x = d.conversation;
+  const msgs = h("div", { class: "msgs" }, ...d.messages.map((m) => h("div", { class: `bubble ${m.role}` }, m.text,
+    h("small", {}, `${{ customer: x.name, ai: "AI", staff: "Team", note: "Note" }[m.role]}  ${when(m.at)}${m.status === "failed" ? "  not delivered" : ""}`))));
+  const box = h("textarea", { name: "text", placeholder: x.can_write ? "Write a reply. The AI stops answering this chat." : "WhatsApp: you can reply only within 24 hours of their last message.", disabled: !x.can_write });
+  box.value = keep;
+  const form = h("form", {}, box, h("button", { type: "submit", class: "btn primary", disabled: !x.can_write }, "Send"));
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (!box.value.trim()) return;
+    try {
+      await api(`/api/inbox/${id}/send`, "POST", { text: box.value });
+      box.value = "";
+      await drawThread(talk, id);
+    } catch (err) { flash(err.message, true); }
+  };
+  talk.replaceChildren(
+    h("div", { class: "head" }, h("div", {}, h("b", {}, x.name), " ", pill(x.channel === "whatsapp" ? "WhatsApp" : "Website", "brand")),
+      h("div", { class: "row-btns" },
+        x.contact_id ? h("a", { class: "btn small", href: `#contact/${x.contact_id}` }, "Open contact") : null,
+        x.ai_on ? btn("Take over", () => act(() => api(`/api/inbox/${id}/ai`, "POST", { on: false }), "You are answering now."), "small")
+          : btn("Hand back to AI", () => act(() => api(`/api/inbox/${id}/ai`, "POST", { on: true }), "The AI answers again."), "small"))),
+    msgs, form);
+  msgs.scrollTop = msgs.scrollHeight;
+  if (!quiet) box.focus();
+}
+
+// ---------------------------------------------------------------- calls
+
+PAGES.calls = async (v, lead = "") => {
+  const d = await api(`/api/calls${lead ? `?lead=${lead}` : ""}`);
+  v.title = "AI calls";
+  v.sub = "Every call the AI agent took or made, with a summary, a lead mark and the next step.";
+  const tab = (k, label) => h("button", { class: (lead || "") === k ? "on" : "", onclick: () => (location.hash = k ? `#calls/${k}` : "#calls") }, `${label} ${d.counts[k || "all"] ?? 0}`);
+  v.body = [h("div", { class: "tabs" }, tab("", "All"), tab("hot", "Hot"), tab("follow_up", "Follow up"), tab("cold", "Cold")),
+    h("div", { class: "panel" }, ...(d.calls.length ? d.calls.map(callRow) : [h("div", { class: "blank" }, "No calls yet. Talk to the agent on the AI agents page to see one here.")]))];
+};
+
+// ---------------------------------------------------------------- calendar
+
+PAGES.calendar = async (v, start = "") => {
+  const d = await api(`/api/calendar${start ? `?start=${start}` : ""}`);
+  const w = W();
+  v.title = w.bookings;
+  v.sub = d.label;
+  v.actions = [btn("Previous week", () => (location.hash = `#calendar/${d.previous}`)), btn("This week", () => (location.hash = "#calendar")),
+    btn("Next week", () => (location.hash = `#calendar/${d.next}`)), btn(`Book a ${w.booking.toLowerCase()}`, () => bookingDialog(), "primary")];
+  v.body = [h("div", { class: "week" }, ...d.days.map((day) => h("div", { class: `day ${day.today ? "today" : ""}` },
+    h("h3", {}, h("span", {}, `${day.name} ${day.number}`), h("span", {}, day.bookings.length || "")),
+    h("div", { class: "hrs" }, day.open.length ? day.open.join(", ") : "Closed"),
+    ...day.bookings.map((b) => h("div", { class: `slot ${b.status}`, onclick: () => bookingActions(b) },
+      h("b", {}, `${b.time_said}  ${b.name}`), h("span", {}, [b.what, b.with].filter(Boolean).join(" with ")))))))];
+};
+
+function bookingActions(b) {
+  const go = (to, words) => act(async () => { await api(`/api/bookings/${b.id}/${to}`, "POST"); $("dialog").close(); }, words);
+  dialog(`${b.name}, ${b.day_said} at ${b.time_said}`, [
+    h("p", { class: "soft", style: "margin:0" }, [b.what, b.with].filter(Boolean).join(" with "), h("br"), b.phone, "  ", pill(b.status.replace("_", " "), b.status)),
+    h("div", { class: "row-btns", style: "justify-content:flex-start" },
+      b.contact_id ? h("a", { class: "btn", href: `#contact/${b.contact_id}`, onclick: () => $("dialog").close() }, "Open contact") : null,
+      b.phone ? h("a", { class: "btn", href: waLink(b.phone), target: "_blank" }, "WhatsApp") : null,
+      btn("Mark done", () => go("done", "Marked done."), ""), btn("No-show", () => go("no_show", "Marked no-show.")),
+      b.status === "booked" ? btn("Cancel it", () => go("cancelled", "Cancelled."), "danger") : btn("Book again", () => go("booked", "Booked again."))),
+  ], null);
+}
+
+async function bookingDialog(pre = {}) {
+  const w = W();
+  const [items, cal] = await Promise.all([api("/api/items"), api("/api/calendar")]);
+  const today = new Date().toISOString().slice(0, 10);
+  const what = h("input", { name: "what", value: pre.what || "", list: "items-list", placeholder: `What the ${w.booking.toLowerCase()} is for` });
+  const list = h("datalist", { id: "items-list" }, ...items.items.filter((i) => i.active).map((i) => h("option", { value: i.title })));
+  const person = select("person", [["", `Any ${w.resource.toLowerCase()}`], ...cal.people.map((p) => [p, p])], "");
+  const day = input("day", pre.day || today, { type: "date", min: today, required: true });
+  const time = input("time", "", { type: "hidden" });
+  const times = h("div", { class: "times" }, h("span", { class: "muted small" }, "Pick a day to see open times."));
+  async function load() {
+    times.replaceChildren(h("span", { class: "muted small" }, "Loading..."));
+    try {
+      const d = await api(`/api/calendar/open?${new URLSearchParams({ day: day.value, what: what.value, person: person.value })}`);
+      time.value = "";
+      if (!d.times.length) return times.replaceChildren(h("span", { class: "muted small" }, d.problem || "Nothing open that day."));
+      times.replaceChildren(...d.times.map((t) => h("button", { type: "button", title: t.with.join(", "),
+        onclick: (e) => { times.querySelectorAll("button").forEach((b) => b.classList.remove("on")); e.target.classList.add("on"); time.value = t.time; } }, t.said)));
+    } catch (e) { times.replaceChildren(h("span", { class: "muted small" }, e.message)); }
+  }
+  [day, person, what].forEach((el) => el.addEventListener("change", load));
+  dialog(`Book a ${w.booking.toLowerCase()}`, [
+    h("div", { class: "grid2" }, field("Name", input("name", pre.name, { required: true })), field("Phone", input("phone", pre.phone, { required: true }))),
+    field("For", what), list,
+    h("div", { class: "grid2" }, field("Day", day), cal.people.length ? field(w.resource, person) : h("span")),
+    field("Time", times), time,
+  ], async (val) => {
+    if (!val.time) throw new Error("Pick a time.");
+    const out = await api("/api/bookings", "POST", val);
+    flash(out.say);
+    await render();
+  }, "Book");
+  load();
+}
+
+// ---------------------------------------------------------------- follow-ups
+
+PAGES.tasks = async (v) => {
+  const d = await api("/api/tasks");
+  v.title = "Follow-ups";
+  v.sub = "Call-backs and next steps, from the AI agents and from the team.";
+  v.actions = [btn("Add follow-up", () => taskDialog(), "primary")];
+  v.body = [h("div", { class: "cols" }, panel(`To do (${d.open.length})`, d.open.map(taskRow)), panel("Done lately", d.done.map(taskRow)))];
+};
+
+function taskDialog(c = null) {
+  dialog(c ? `Follow-up for ${c.name}` : "Add a follow-up", [
+    field("What needs doing", input("title", "", { required: true, placeholder: "Call back about the 2 bed in Marina" })),
+    field("When", input("due_at", "", { type: "datetime-local" })),
+  ], async (val) => {
+    await api("/api/tasks", "POST", { title: val.title, due_at: val.due_at, contact_id: c?.id || null });
+    flash("Added.");
+    await render();
+  });
+}
+
+// ---------------------------------------------------------------- catalogue
+
+PAGES.items = async (v) => {
+  const d = await api("/api/items");
+  const w = W();
+  v.title = w.items;
+  v.sub = `What the AI agents may offer, with prices. They never mention anything that is not here.`;
+  v.actions = [btn(`Add ${w.item.toLowerCase()}`, () => itemDialog(), "primary")];
+  const fields = S.me.company.item_fields;
+  v.body = [h("div", { class: "card tablewrap" }, d.items.length ? h("table", { class: "t" },
+    h("thead", {}, h("tr", {}, h("th", {}, w.item), h("th", {}, "Price"), h("th", {}, "Details"), h("th", {}, ""))),
+    h("tbody", {}, ...d.items.map((i) => h("tr", { class: "link", onclick: () => itemDialog(i) },
+      h("td", {}, h("b", {}, i.title), h("div", { class: "muted small" }, [i.category, i.minutes ? `${i.minutes} min` : ""].filter(Boolean).join("  "))),
+      h("td", { class: "nowrap" }, i.price ? `${i.price_note === "from" ? "from " : ""}${money(i.price)}${i.price_note && i.price_note !== "from" ? " " + i.price_note : ""}` : "On request"),
+      h("td", { class: "soft small" }, fields.map((f) => i.details[f.key] ? `${f.label}: ${i.details[f.key]}` : "").filter(Boolean).join("  ")),
+      h("td", {}, i.active ? "" : pill("Hidden")))))) : h("div", { class: "blank" }, `No ${w.items.toLowerCase()} yet. Add them so the AI can answer about them.`))];
+};
+
+function itemDialog(i = null) {
+  const w = W();
+  const fields = S.me.company.item_fields;
+  dialog(i ? `Edit ${i.title}` : `Add a ${w.item.toLowerCase()}`, [
+    field("Title", input("title", i?.title, { required: true })),
+    h("div", { class: "grid3" }, field(`Price (${S.me.company.currency})`, input("price", i?.price || "", { type: "number", min: 0 })),
+      field("Price note", select("price_note", [["", "Fixed"], ["from", "From"], ["per year", "Per year"], ["per month", "Per month"], ["per day", "Per day"], ["per session", "Per session"]], i?.price_note)),
+      field("Category", input("category", i?.category))),
+    field("Booking length (minutes)", input("minutes", i?.minutes || "", { type: "number", min: 0, max: 1440 }), "How long a booking for it takes. Empty = the normal length."),
+    h("div", { class: "grid2" }, ...fields.map((f) => field(f.label, input(`d_${f.key}`, i?.details?.[f.key], { placeholder: f.hint || "" })))),
+    h("label", { class: "check" }, h("input", { type: "checkbox", name: "active", checked: i ? i.active : true }), "Show it (the AI may offer it)"),
+    i ? btn("Delete", () => confirm("Delete it?") && act(async () => { await api(`/api/items/${i.id}`, "DELETE"); $("dialog").close(); }, "Deleted."), "danger") : null,
+  ], async (val) => {
+    const details = {};
+    for (const f of fields) if (val[`d_${f.key}`]) details[f.key] = val[`d_${f.key}`];
+    const body = { title: val.title, price: Number(val.price || 0), price_note: val.price_note, category: val.category, minutes: Number(val.minutes || 0), details, active: !!val.active };
+    await api(i ? `/api/items/${i.id}` : "/api/items", i ? "PUT" : "POST", body);
+    flash("Saved.");
+    await render();
+  });
+}
+
+// ---------------------------------------------------------------- reminders
+
+PAGES.reminders = async (v) => {
+  const d = await api("/api/reminders");
+  v.title = "Reminders";
+  v.sub = d.auto ? "Sent by WhatsApp by itself the day before each booking." : "The next 7 days. Send each one on WhatsApp with one click, or connect WhatsApp to send them by themselves.";
+  v.body = [panel(`Next 7 days (${d.bookings.length})`, d.bookings.map((b) => h("div", { class: "item" },
+    h("span", { class: "when" }, b.time_said),
+    h("div", { class: "grow" }, h("div", { class: "t" }, b.name, h("span", { class: "muted small" }, b.day_said), b.reminder_status ? pill(b.reminder_status, b.reminder_status) : pill(d.auto ? "Will be sent" : "Not sent")),
+      h("div", { class: "s" }, b.message)),
+    h("div", { class: "row-btns" },
+      b.phone ? h("a", { class: "btn small", href: waLink(b.phone, b.message), target: "_blank", onclick: () => api(`/api/reminders/${b.id}/sent`, "POST").then(render) }, "Send on WhatsApp") : null,
+      btn("Confirmed", () => act(() => api(`/api/reminders/${b.id}/confirmed`, "POST"), "Marked confirmed."), "small")))))];
+};
+
+// ---------------------------------------------------------------- team
+
+PAGES.team = async (v) => {
+  const d = await api("/api/team");
+  v.title = "Team";
+  v.sub = "Everyone who can open this dashboard.";
+  if (S.me.user.role !== "staff") v.actions = [btn("Add a person", inviteDialog, "primary")];
+  v.body = [h("div", { class: "card tablewrap" }, h("table", { class: "t" },
+    h("thead", {}, h("tr", {}, ...["Name", "Email", "Role", "Last sign-in", ""].map((x) => h("th", {}, x)))),
+    h("tbody", {}, ...d.team.map((u) => h("tr", {}, h("td", {}, u.name || ""), h("td", {}, u.email), h("td", {}, u.role === "owner" ? "Owner" : "Team"),
+      h("td", { class: "muted small" }, u.last_login_at ? ago(u.last_login_at) : "Never"),
+      h("td", {}, S.me.user.role !== "staff" && u.id !== S.me.user.id ? btn(u.active ? "Switch off" : "Switch on",
+        () => act(() => api(`/api/team/${u.id}/active`, "POST", { active: !u.active }), "Saved."), "small") : (u.active ? "" : pill("Off"))))))))];
+};
+
+function inviteDialog() {
+  dialog("Add a person", [
+    h("div", { class: "grid2" }, field("Name", input("name", "", { required: true })), field("Email", input("email", "", { type: "email", required: true }))),
+    field("Role", select("role", [["staff", "Team: works with contacts, chats and bookings"], ["owner", "Owner: also settings and team"]], "staff")),
+  ], async (val) => {
+    const out = await api("/api/team", "POST", val);
+    setTimeout(() => dialog("Send them this link", [
+      h("p", { class: "soft", style: "margin:0" }, "It signs them in once (valid 7 days). Then they set a password."),
+      h("div", { class: "code" }, out.link), btn("Copy link", () => copy(out.link)),
+    ], null), 50);
+    await render();
+  }, "Add");
+}
+
+// ---------------------------------------------------------------- settings
+
+PAGES.settings = async (v) => {
+  const d = await api("/api/settings");
+  const b = d.business, w = W();
+  const owner = S.me.user.role !== "staff";
+  v.title = "Settings";
+  v.sub = "The business, its hours, and what the AI agents know.";
+  const hourRows = DAYS.map((name, i) => {
+    const spans = (b.hours[String(i)] || []).map(([a, z]) => `${a}-${z}`).join(", ");
+    return h("div", { class: "h" }, h("span", {}, name), input(`h${i}`, spans || "closed", { placeholder: "09:00-13:00, 16:00-21:00 or closed" }));
+  });
+  const form = h("form", { class: "stack" },
+    panel("Business", [
+      h("div", { class: "grid2" }, field("Name", input("name", b.name, { required: true })), field("City", input("city", b.city))),
+      field("Address", input("address", b.address)),
+      h("div", { class: "grid3" }, field("Phone", input("phone", b.phone)), field("Email", input("email", b.email)), field("Website", input("website", b.website))),
+    ]),
+    panel("Opening hours", [h("div", { class: "hours" }, ...hourRows),
+      h("div", { class: "grid2", style: "margin-top:10px" }, field(`${w.booking} length (minutes)`, input("slot_minutes", b.slot_minutes, { type: "number", min: 10, max: 240 })),
+        field(`${w.resources} (one per line)`, h("textarea", { name: "resources", style: "min-height:70px" }, b.resources.join("\n")), `Who can take a ${w.booking.toLowerCase()}. Empty = one calendar.`))]),
+    panel("AI agents", [
+      h("div", { class: "grid2" }, field("Agent name", input("agent_name", b.agent_name, { required: true })),
+        field("Phone number for AI calls", input("voice_from_number", b.voice_from_number, { placeholder: "+971..." }), "A number bought or connected on the voice platform.")),
+      field("Phone greeting", input("greeting", b.greeting, { placeholder: `Thank you for calling ${b.name}, this is ${b.agent_name}. How can I help you today?` })),
+      field("What the agents should know", h("textarea", { name: "knowledge", style: "min-height:160px" }, b.knowledge),
+        "Facts, prices rules, payment, parking, policies, common questions and answers. The agents use only this, your hours and your list."),
+      h("label", { class: "check" }, h("input", { type: "checkbox", name: "ai_chat_on", checked: b.ai_chat_on }), "The AI answers website chats and WhatsApp"),
+      h("label", { class: "check" }, h("input", { type: "checkbox", name: "reminders_on", checked: b.reminders_on }), "Send WhatsApp reminders the day before"),
+    ]),
+    owner ? h("div", { class: "row-btns" }, h("button", { type: "submit", class: "btn primary" }, "Save settings")) : null);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const val = Object.fromEntries(new FormData(form).entries());
+    const hours = {};
+    for (let i = 0; i < 7; i++) {
+      const txt = (val[`h${i}`] || "").trim().toLowerCase();
+      if (!txt || txt === "closed") continue;
+      hours[String(i)] = txt.split(",").map((s) => s.split("-").map((x) => x.trim())).filter((p) => p.length === 2);
+    }
+    await act(() => api("/api/settings", "PUT", {
+      name: val.name, city: val.city, address: val.address, phone: val.phone, email: val.email, website: val.website, hours,
+      slot_minutes: Number(val.slot_minutes || 30), resources: (val.resources || "").split("\n").map((x) => x.trim()).filter(Boolean),
+      agent_name: val.agent_name, greeting: val.greeting, knowledge: val.knowledge, ai_chat_on: !!val.ai_chat_on, reminders_on: !!val.reminders_on,
+      voice_from_number: val.voice_from_number,
+    }), "Saved. The agents use the new details from the next call or chat.");
+  };
+  const wa = d.whatsapp;
+  const waForm = h("form", { class: "stack" },
+    h("p", { class: "soft small", style: "margin:0" }, "In Meta Business (WhatsApp Manager, API setup): copy the phone number ID and a permanent access token. Ask the platform admin to add this webhook to the Meta app: ",
+      h("span", { class: "code", style: "display:inline-block;padding:2px 6px" }, wa.webhook)),
+    h("div", { class: "grid2" }, field("Phone number ID", input("phone_number_id", wa.phone_number_id)),
+      field("Access token", input("token", "", { type: "password", placeholder: wa.has_token ? "Saved. Leave empty to keep it." : "" }))),
+    h("div", { class: "grid2" }, field("Reminder template name", input("template", wa.template, { placeholder: "booking_reminder" }), "An approved template with 5 values: name, what, day, time, business."),
+      field("Template language", input("language", wa.language))),
+    owner ? h("div", { class: "row-btns" }, h("button", { type: "submit", class: "btn primary" }, "Save WhatsApp")) : null);
+  waForm.onsubmit = async (e) => {
+    e.preventDefault();
+    const val = Object.fromEntries(new FormData(waForm).entries());
+    await act(() => api("/api/settings/whatsapp", "PUT", val), "WhatsApp saved.");
+  };
+  v.body = [h("div", { class: "cols" }, form, h("div", { class: "stack" },
+    panel("Channels", d.channels.map((c) => h("div", { class: "item" }, pill(c.on ? "On" : "Off", c.on ? "ok" : ""),
+      h("div", { class: "grow" }, h("div", { class: "t" }, c.name), h("div", { class: "m" }, c.note))))),
+    panel("Put the AI on your website", [
+      h("p", { class: "soft small", style: "margin:0 0 8px" }, "Paste this before </body> on every page. A chat bubble appears; the AI answers and every chat lands in the Inbox."),
+      h("div", { class: "code" }, d.links.widget), h("div", { class: "row-btns", style: "margin-top:8px" }, btn("Copy code", () => copy(d.links.widget), "small"),
+        h("a", { class: "btn small", href: d.links.page, target: "_blank" }, "Open the AI agents page"), btn("Copy page link", () => copy(d.links.page), "small"))]),
+    panel("WhatsApp", waForm)))];
+};
+
+// ---------------------------------------------------------------- platform admin
+
+PAGES.admin = async (v) => {
+  const d = await api("/admin/companies");
+  v.title = "Companies";
+  v.sub = `${d.companies.length} in all, ${d.companies.filter((c) => c.is_demo).length} demos`;
+  v.actions = [btn("Make a demo", () => companyDialog(d.niches, true), "primary"), btn("Add a real company", () => companyDialog(d.niches, false))];
+  const open = (c) => act(async () => { await api(`/admin/companies/${c.id}/open`, "POST"); await load(); location.hash = "#overview"; });
+  v.body = [h("div", { class: "card tablewrap" }, d.companies.length ? h("table", { class: "t" },
+    h("thead", {}, h("tr", {}, ...["Company", "Niche", "Owner", "Used", ""].map((x) => h("th", {}, x)))),
+    h("tbody", {}, ...d.companies.map((c) => h("tr", {},
+      h("td", {}, h("b", {}, c.name), " ", c.is_demo ? pill("Demo", "follow_up") : pill("Live", "ok"), c.active ? null : pill("Off"),
+        h("div", { class: "muted small" }, `${c.city}  made ${when(c.created_at, false)}`)),
+      h("td", {}, c.niche),
+      h("td", { class: "small" }, c.prospect_email || c.owner, c.is_demo ? h("div", { class: "muted" }, c.demo_opened ? `Opened the demo ${c.demo_opened}x` : "Not opened yet") : null),
+      h("td", { class: "small soft" }, `${c.contacts} contacts, ${c.calls} calls, ${c.chats} chats`),
+      h("td", {}, h("div", { class: "row-btns" },
+        btn("Open", () => open(c), "small"),
+        btn("New link", () => act(async () => { const o = await api(`/admin/companies/${c.id}/link`, "POST"); sendDialog(c.name, o.link, c.page); }), "small"),
+        c.is_demo ? btn("Signed", () => confirm(`${c.name} becomes a real company?`) && act(() => api(`/admin/companies/${c.id}/real`, "POST"), "Now a real company."), "small") : null,
+        btn(c.active ? "Switch off" : "Switch on", () => act(() => api(`/admin/companies/${c.id}/active`, "POST", { active: !c.active }), "Saved."), "small"),
+        c.is_demo ? btn("Delete", () => confirm(`Delete the demo ${c.name}?`) && act(() => api(`/admin/companies/${c.id}`, "DELETE"), "Deleted."), "small danger") : null))))))
+    : h("div", { class: "blank" }, "No companies yet. Make a demo for a prospect."))];
+};
+
+function companyDialog(niches, isDemo) {
+  dialog(isDemo ? "Make a demo for a prospect" : "Add a real company", [
+    isDemo ? h("p", { class: "soft small", style: "margin:0" }, "Their own dashboard with sample data, their name, and AI agents that answer as their business. You get a link to send them.") : null,
+    h("div", { class: "grid2" }, field("Business name", input("name", "", { required: true })), field("Niche", select("niche", niches.map((n) => [n.key, n.label]), niches[0].key))),
+    h("div", { class: "grid2" }, field("City", input("city", "Dubai")), field("AI agent name", input("agent_name", "Sara"))),
+    h("div", { class: "grid2" }, field("Their phone", input("phone", "")), field("Their website", input("website", ""))),
+    h("div", { class: "grid2" }, field("Contact person", input("owner_name", "")), field("Their email", input("owner_email", "", { type: "email", required: !isDemo }), isDemo ? "Optional for a demo." : "They sign in with it.")),
+  ], async (val) => {
+    const out = await api("/admin/companies", "POST", { ...val, demo: isDemo });
+    setTimeout(() => sendDialog(val.name, out.link, out.page, isDemo), 50);
+    await render();
+  }, isDemo ? "Make the demo" : "Add");
+}
+
+function sendDialog(name, link, page, isDemo = true) {
+  const text = isDemo
+    ? `Hi, I made a private demo for ${name}: an AI receptionist that answers your calls, WhatsApp and website chat, books appointments, and puts every lead in one dashboard.\n\nTalk to it here: ${page}\nYour dashboard (no password needed): ${link}\n\nTry it and tell me what you think.`
+    : `Your ${name} dashboard is ready. Open this link to sign in (valid 7 days), then set a password: ${link}`;
+  dialog("Send this to them", [
+    field("Dashboard link (signs them in)", h("div", { class: "code" }, link)),
+    page ? field("AI agents page (to talk to the agent)", h("div", { class: "code" }, page)) : null,
+    field("Message", h("textarea", { style: "min-height:170px" }, text)),
+    h("div", { class: "row-btns", style: "justify-content:flex-start" }, btn("Copy message", () => copy(text, "Message copied.")), btn("Copy link", () => copy(link))),
+  ], null);
+}
+
+PAGES.platform = async (v) => {
+  const d = await api("/admin/platform");
+  v.title = "Connections";
+  v.sub = "Keys live in the server's .env file. Only on or off is shown here.";
+  v.actions = [btn("Set up voice agents", () => act(async () => { const o = await api("/admin/voice/setup", "POST"); flash(o.done.join(", ")); }), "primary")];
+  v.body = [h("div", { class: "cols" },
+    panel("Keys", d.keys.map((k) => h("div", { class: "item" }, pill(k.on ? "On" : "Off", k.on ? "ok" : ""), h("div", { class: "grow" }, h("div", { class: "t" }, k.name))))),
+    h("div", { class: "stack" },
+      panel("Voice agents (one per niche)", d.voice_agents.map((a) => h("div", { class: "item" }, pill(a.agent_id ? "Ready" : "Not set up", a.agent_id ? "ok" : ""),
+        h("div", { class: "grow" }, h("div", { class: "t" }, a.niche), h("div", { class: "m" }, a.agent_id))))),
+      panel("Details", [h("div", { class: "facts" },
+        h("div", { class: "kv" }, h("span", {}, "Chat model"), h("span", {}, d.chat_model)),
+        h("div", { class: "kv" }, h("span", {}, "Voice languages"), h("span", {}, d.voice_languages.join(", "))),
+        h("div", { class: "kv" }, h("span", {}, "Address"), h("span", {}, d.public_base_url || "not set")),
+        h("div", { class: "kv" }, h("span", {}, "WhatsApp webhook"), h("span", { class: "small" }, d.whatsapp_webhook)))])))];
+};
+
+// ---------------------------------------------------------------- start
+
+$("logout").addEventListener("click", async () => { try { await api("/auth/logout", "POST"); } finally { location.href = "/login"; } });
+$("password").addEventListener("click", () => dialog(S.me.user.has_password ? "Change password" : "Set a password", [
+  S.me.user.has_password ? field("Current password", input("current", "", { type: "password", required: true })) : null,
+  field("New password", input("new", "", { type: "password", required: true, minlength: 8 }), "At least 8 characters."),
+], async (val) => { await api("/auth/password", "POST", val); flash("Password saved."); await load(); }));
+window.addEventListener("hashchange", render);
+try {
+  await load();
+  await render();
+} catch (e) {
+  $("page").replaceChildren(h("div", { class: "blank" }, e.message));
+}

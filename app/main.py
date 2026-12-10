@@ -1,156 +1,73 @@
-"""The server: the demo page, the tools the agent calls during a call, the call
-results the platform sends after it, and the clinic's dashboard.
+"""The server.
 
     uvicorn app.main:app --port 8200
 """
 
-import json
-from datetime import datetime, timezone
+import asyncio
+import logging
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import FastAPI, Request
+from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import select
 
-from . import booking
-from .agent_spec import LEAD_CHOICES
-from .auth import staff
+from . import jobs
 from .config import settings
-from .db import connect
-from .retell import verified
-from .staff import router as staff_pages
+from .db import session
+from .models import User
+from .routes import admin, auth, desk, hooks, public
+from .security import hash_password
 
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 WEB = Path(__file__).parent / "web"
-app = FastAPI(title="Clinic voice receptionist", docs_url=None, redoc_url=None, openapi_url=None)
-app.include_router(staff_pages)
 
 
-# ------------------------------------------------------------------ helpers
-
-async def from_platform(request: Request) -> dict:
-    """The JSON of a request, only if the voice platform signed it with our key."""
-    raw = (await request.body()).decode("utf-8")
-    if not verified(raw, settings().retell_api_key, request.headers.get("x-retell-signature")):
-        raise HTTPException(status_code=401, detail="Unauthorized")
-    try:
-        return json.loads(raw or "{}")
-    except json.JSONDecodeError as exc:
-        raise HTTPException(status_code=400, detail="Bad JSON") from exc
-
-
-def _iso(ms) -> str | None:
-    return datetime.fromtimestamp(ms / 1000, timezone.utc).isoformat(timespec="seconds") if isinstance(ms, (int, float)) else None
-
-
-# ------------------------------------------------------------------ pages
-
-@app.get("/")
-def home() -> FileResponse:
-    return FileResponse(WEB / "index.html")
-
-
-@app.get("/dashboard", dependencies=[Depends(staff)])
-def dashboard() -> FileResponse:
-    return FileResponse(WEB / "dashboard.html")
-
-
-@app.get("/health")
-def health() -> dict:
-    return {"ok": True}
-
-
-@app.get("/api/config")
-def config() -> dict:
-    """What the demo page needs. Only values that are safe in a browser."""
+def make_admin() -> None:
+    """The platform admin from .env (ADMIN_EMAIL, ADMIN_PASSWORD), made on the first start."""
     s = settings()
-    return {
-        "clinic": s.clinic_name,
-        "agent": s.agent_name,
-        "hours": booking.HOURS_SAID,
-        "public_key": s.retell_public_key,
-        "agent_id": s.retell_agent_id,
-        "ready": bool(s.retell_public_key and s.retell_agent_id),
-    }
+    if not (s.admin_email and s.admin_password):
+        return
+    with session() as db:
+        if db.scalar(select(User.id).where(User.email == s.admin_email)) is None:
+            db.add(User(email=s.admin_email, name="Admin", role="super", password_hash=hash_password(s.admin_password)))
 
 
-# ------------------------------------------------------------------ tools the agent calls
-
-TOOLS = {
-    "check_availability": lambda a, call: booking.check_availability(str(a.get("day", "")), str(a.get("part_of_day", ""))),
-    "book_appointment": lambda a, call: booking.book_appointment(
-        str(a.get("patient_name", "")), str(a.get("phone", "")), str(a.get("day", "")), str(a.get("time", "")),
-        str(a.get("reason", "")), a.get("new_patient") is True, call,
-    ),
-    "find_appointment": lambda a, call: booking.find_appointment(str(a.get("phone", ""))),
-    "cancel_appointment": lambda a, call: booking.cancel_appointment(str(a.get("phone", "")), str(a.get("day", ""))),
-    "reschedule_appointment": lambda a, call: booking.reschedule_appointment(
-        str(a.get("phone", "")), str(a.get("new_day", "")), str(a.get("new_time", "")), call,
-    ),
-}
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    make_admin()
+    task = asyncio.create_task(jobs.forever()) if settings().jobs_on else None
+    yield
+    if task:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
 
 
-@app.post("/tools/{name}")
-async def tool(name: str, request: Request) -> JSONResponse:
-    body = await from_platform(request)
-    run = TOOLS.get(name)
-    if run is None:
-        raise HTTPException(status_code=404, detail="No such tool")
-    args = body.get("args") if isinstance(body.get("args"), dict) else {}
-    call_id = (body.get("call") or {}).get("call_id") if isinstance(body.get("call"), dict) else None
-    try:
-        return JSONResponse(run(args, call_id))
-    except Exception:  # noqa: BLE001 - the caller is on the line: give the agent words, not a stack trace
-        return JSONResponse({"ok": False, "problem": "The calendar did not answer. Take the caller's name and number and say the team will call back."})
+app = FastAPI(title="CRM", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 
 
-# ------------------------------------------------------------------ what the platform tells us about a call
-
-@app.post("/webhooks/retell")
-async def webhook(request: Request) -> Response:
-    body = await from_platform(request)
-    event, call = body.get("event"), body.get("call") or {}
-    call_id = call.get("call_id")
-    if not call_id or event not in {"call_started", "call_ended", "call_analyzed"}:
-        return Response(status_code=204)
-    start, end = call.get("start_timestamp"), call.get("end_timestamp")
-    fields: dict = {"call_type": call.get("call_type"), "from_number": call.get("from_number"), "started_at": _iso(start)}
-    if event in {"call_ended", "call_analyzed"}:
-        fields |= {
-            "ended_at": _iso(end),
-            "duration_sec": round((end - start) / 1000) if isinstance(start, (int, float)) and isinstance(end, (int, float)) else None,
-            "ended_because": call.get("disconnection_reason"),
-            "transcript": call.get("transcript"),
-            "recording_url": call.get("recording_url"),
-        }
-    if event == "call_analyzed":
-        a = call.get("call_analysis") or {}
-        mine = a.get("custom_analysis_data") or {}
-        lead = str(mine.get("lead_status") or "").lower()
-        fields |= {
-            "summary": a.get("call_summary"),
-            "sentiment": a.get("user_sentiment"),
-            "lead_status": lead if lead in LEAD_CHOICES else None,
-            "caller_name": mine.get("caller_name") or None,
-            "call_reason": mine.get("call_reason") or None,
-            "booked": int(bool(mine.get("appointment_booked"))) if "appointment_booked" in mine else None,
-            "follow_up_note": mine.get("follow_up_note") or None,
-            "caller_phone": str(mine.get("caller_phone") or "") or None,
-        }
-    fields = {k: v for k, v in fields.items() if v is not None}  # a later event never wipes what an earlier one stored
-    with connect() as con:
-        con.execute("INSERT OR IGNORE INTO calls (call_id) VALUES (?)", (call_id,))
-        if fields:
-            sets = ", ".join(f"{k} = ?" for k in fields)
-            con.execute(f"UPDATE calls SET {sets}, updated_at = datetime('now') WHERE call_id = ?", (*fields.values(), call_id))
-        # a caller the team must call back goes on the Follow-ups page, once per call
-        if event == "call_analyzed" and (fields.get("lead_status") == "follow_up" or fields.get("follow_up_note")):
-            visit = con.execute("SELECT phone FROM appointments WHERE call_id = ? ORDER BY id DESC LIMIT 1", (call_id,)).fetchone()
-            con.execute(
-                "INSERT OR IGNORE INTO followups (call_id, name, phone, note) VALUES (?,?,?,?)",
-                (call_id, fields.get("caller_name") or "Caller", fields.get("caller_phone") or call.get("from_number") or (visit["phone"] if visit else ""),
-                 fields.get("follow_up_note") or fields.get("summary") or "Call this person back."),
-            )
-    return Response(status_code=204)
+@app.middleware("http")
+async def headers(request: Request, call_next):
+    """The chat bubble runs on the businesses' own websites: only its endpoints may be called from there."""
+    open_to_all = request.url.path.startswith("/chat/")
+    if open_to_all and request.method == "OPTIONS":
+        response = Response(status_code=204)
+    else:
+        response = await call_next(request)
+    if open_to_all:
+        response.headers["Access-Control-Allow-Origin"] = "*"
+        response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type"
+        response.headers["Access-Control-Max-Age"] = "86400"
+    else:
+        response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    return response
 
 
+for r in (public.router, auth.router, desk.router, admin.router, hooks.router):
+    app.include_router(r)
 app.mount("/static", StaticFiles(directory=WEB / "assets"), name="static")

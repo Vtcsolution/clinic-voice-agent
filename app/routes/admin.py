@@ -1,0 +1,158 @@
+"""The platform admin (you): every company, ready demos for prospects, and the voice agents."""
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from .. import demo, voice
+from ..config import settings
+from ..deps import AS_COMPANY, Me, db_session, no_cross_site, platform_admin
+from ..models import Call, Company, Contact, Conversation, MagicLink, User
+from ..niches import NICHES
+from .desk import iso
+
+router = APIRouter(prefix="/admin", dependencies=[Depends(no_cross_site)])
+
+
+@router.get("/companies")
+def companies(me: Me = Depends(platform_admin), db: Session = Depends(db_session)) -> dict:
+    rows = list(db.scalars(select(Company).order_by(Company.id.desc())))
+    count = lambda model: dict(db.execute(select(model.company_id, func.count()).group_by(model.company_id)).all())  # noqa: E731
+    contacts, calls, chats = count(Contact), count(Call), count(Conversation)
+    owners = {}
+    for u in db.scalars(select(User).where(User.role == "owner").order_by(User.id)):
+        owners.setdefault(u.company_id, u)
+    opened = {}
+    for link, uid in db.execute(select(MagicLink, MagicLink.user_id).where(MagicLink.purpose == "demo")):
+        opened[uid] = max(opened.get(uid, 0), link.opened)
+    return {
+        "niches": [{"key": n.key, "label": n.label} for n in NICHES.values()],
+        "companies": [{
+            "id": c.id, "name": c.name, "slug": c.slug, "niche": NICHES[c.niche].label if c.niche in NICHES else c.niche, "city": c.city,
+            "is_demo": c.is_demo, "active": c.active, "prospect_email": c.prospect_email, "created_at": iso(c.created_at),
+            "owner": owners[c.id].email if c.id in owners else "", "demo_opened": opened.get(owners[c.id].id, 0) if c.id in owners else 0,
+            "contacts": contacts.get(c.id, 0), "calls": calls.get(c.id, 0), "chats": chats.get(c.id, 0),
+            "page": f"{settings().public_base_url}/c/{c.slug}",
+        } for c in rows],
+    }
+
+
+class CompanyIn(BaseModel):
+    name: str = Field(min_length=2, max_length=160)
+    niche: str
+    city: str = Field(default="Dubai", max_length=80)
+    phone: str = Field(default="", max_length=40)
+    email: str = Field(default="", max_length=200)
+    website: str = Field(default="", max_length=300)
+    agent_name: str = Field(default="Sara", max_length=60)
+    owner_email: str = Field(default="", max_length=200)
+    owner_name: str = Field(default="", max_length=120)
+    demo: bool = True
+
+
+@router.post("/companies")
+def add_company(body: CompanyIn, me: Me = Depends(platform_admin), db: Session = Depends(db_session)) -> dict:
+    """A demo fills itself with sample data and gives a one-click link to send the prospect."""
+    if body.niche not in NICHES:
+        raise HTTPException(status_code=422, detail="Pick a niche.")
+    email = body.owner_email.strip().lower()
+    if email and db.scalar(select(User.id).where(User.email == email)):
+        raise HTTPException(status_code=409, detail="That email already has an account.")
+    c = demo.create_company(db, name=body.name, niche_key=body.niche, city=body.city, phone=body.phone, email=body.email,
+                            website=body.website, agent_name=body.agent_name, is_demo=body.demo, prospect_email=email)
+    if body.demo:
+        demo.seed(db, c)
+    login = email or f"demo-{c.slug}@{c.slug}.demo"
+    u = demo.add_user(db, c, login, body.owner_name or "Owner", "owner")
+    token = demo.magic_link(db, u, "demo" if body.demo else "invite", days=demo.DEMO_DAYS if body.demo else 7)
+    base = settings().public_base_url
+    return {"ok": True, "id": c.id, "link": f"{base}/go/{token}", "page": f"{base}/c/{c.slug}"}
+
+
+@router.post("/companies/{company_id}/link")
+def new_link(company_id: int, me: Me = Depends(platform_admin), db: Session = Depends(db_session)) -> dict:
+    c = db.get(Company, company_id)
+    u = db.scalar(select(User).where(User.company_id == company_id, User.role == "owner").order_by(User.id)) if c else None
+    if u is None:
+        raise HTTPException(status_code=404, detail="That company has no owner login.")
+    token = demo.magic_link(db, u, "demo" if c.is_demo else "invite", days=demo.DEMO_DAYS if c.is_demo else 7)
+    return {"ok": True, "link": f"{settings().public_base_url}/go/{token}"}
+
+
+class ActiveIn(BaseModel):
+    active: bool
+
+
+@router.post("/companies/{company_id}/active")
+def set_active(company_id: int, body: ActiveIn, me: Me = Depends(platform_admin), db: Session = Depends(db_session)) -> dict:
+    c = db.get(Company, company_id)
+    if c is None:
+        raise HTTPException(status_code=404, detail="Not found.")
+    c.active = body.active
+    return {"ok": True}
+
+
+@router.post("/companies/{company_id}/real")
+def make_real(company_id: int, me: Me = Depends(platform_admin), db: Session = Depends(db_session)) -> dict:
+    """The prospect signed: the demo becomes their real workspace (sample data stays until they delete it)."""
+    c = db.get(Company, company_id)
+    if c is None:
+        raise HTTPException(status_code=404, detail="Not found.")
+    c.is_demo = False
+    return {"ok": True}
+
+
+@router.delete("/companies/{company_id}")
+def delete_company(company_id: int, me: Me = Depends(platform_admin), db: Session = Depends(db_session)) -> dict:
+    c = db.get(Company, company_id)
+    if c is None:
+        raise HTTPException(status_code=404, detail="Not found.")
+    if not c.is_demo:
+        raise HTTPException(status_code=409, detail="Only demos can be deleted here. Switch a real company off instead.")
+    db.delete(c)
+    return {"ok": True}
+
+
+@router.post("/companies/{company_id}/open")
+def open_company(company_id: int, response: Response, me: Me = Depends(platform_admin), db: Session = Depends(db_session)) -> dict:
+    if db.get(Company, company_id) is None:
+        raise HTTPException(status_code=404, detail="Not found.")
+    response.set_cookie(AS_COMPANY, str(company_id), httponly=True, samesite="lax", path="/",
+                        secure=settings().public_base_url.startswith("https://"))
+    return {"ok": True, "go": "/app"}
+
+
+@router.post("/close")
+def close_company(response: Response, me: Me = Depends(platform_admin)) -> dict:
+    response.delete_cookie(AS_COMPANY, path="/")
+    return {"ok": True}
+
+
+@router.get("/platform")
+def platform(me: Me = Depends(platform_admin), db: Session = Depends(db_session)) -> dict:
+    """What is connected. Only yes/no: keys never leave the server."""
+    s = settings()
+    return {
+        "keys": [
+            {"name": "Voice platform key", "on": bool(s.retell_api_key)},
+            {"name": "Voice platform public key", "on": bool(s.retell_public_key)},
+            {"name": "Phone number for AI calls", "on": bool(s.voice_from_number)},
+            {"name": "Chat AI key", "on": bool(s.anthropic_api_key)},
+            {"name": "WhatsApp app secret", "on": bool(s.wa_app_secret)},
+            {"name": "WhatsApp verify token", "on": bool(s.wa_verify_token)},
+        ],
+        "voice_agents": [{"niche": n.label, "agent_id": voice.stored(db, voice.agent_key(n.key))} for n in NICHES.values()],
+        "chat_model": s.chat_model, "voice_languages": s.voice_languages, "public_base_url": s.public_base_url,
+        "whatsapp_webhook": f"{s.public_base_url}/whatsapp/webhook",
+    }
+
+
+@router.post("/voice/setup")
+def setup_voice(me: Me = Depends(platform_admin)) -> dict:
+    try:
+        return {"ok": True, "done": voice.setup_agents()}
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+

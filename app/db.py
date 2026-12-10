@@ -1,88 +1,70 @@
-"""A small SQLite store: the demo clinic's appointments and the calls the agent took.
+"""The database: PostgreSQL on the server (DATABASE_URL), SQLite on a laptop and in tests.
 
-For a real clinic the appointments table is replaced by their own booking system
-(see booking.py); the calls table stays.
+    with session() as db:   # commits at the end, rolls back on an error
+        db.add(...)
 """
 
-import sqlite3
 from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
+
+from sqlalchemy import create_engine, event
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session, sessionmaker
 
 from .config import settings
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS appointments (
-    id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    patient_name  TEXT NOT NULL,
-    phone         TEXT NOT NULL,
-    day           TEXT NOT NULL,           -- YYYY-MM-DD, clinic time
-    time          TEXT NOT NULL,           -- HH:MM, 24 hour, clinic time
-    reason        TEXT NOT NULL DEFAULT '',
-    new_patient   INTEGER NOT NULL DEFAULT 0,
-    status        TEXT NOT NULL DEFAULT 'booked',   -- booked | cancelled
-    call_id       TEXT,
-    created_at    TEXT NOT NULL DEFAULT (datetime('now'))
-);
--- one patient per slot: the second booking of a taken slot fails
-CREATE UNIQUE INDEX IF NOT EXISTS one_per_slot ON appointments (day, time) WHERE status = 'booked';
 
-CREATE TABLE IF NOT EXISTS calls (
-    call_id        TEXT PRIMARY KEY,
-    call_type      TEXT,
-    from_number    TEXT,
-    started_at     TEXT,
-    ended_at       TEXT,
-    duration_sec   INTEGER,
-    ended_because  TEXT,
-    transcript     TEXT,
-    summary        TEXT,
-    sentiment      TEXT,
-    lead_status    TEXT,                   -- hot | follow_up | cold
-    caller_name    TEXT,
-    call_reason    TEXT,
-    booked         INTEGER,
-    follow_up_note TEXT,
-    recording_url  TEXT,
-    updated_at     TEXT NOT NULL DEFAULT (datetime('now'))
-);
+@lru_cache(maxsize=8)
+def _engine_for(url: str) -> Engine:
+    if url.startswith("postgresql://"):
+        url = "postgresql+psycopg://" + url.removeprefix("postgresql://")
+    if url.startswith("sqlite:///"):
+        Path(url.removeprefix("sqlite:///")).parent.mkdir(parents=True, exist_ok=True)
+        eng = create_engine(url, connect_args={"check_same_thread": False, "timeout": 15})
 
--- someone the front desk must call back: made from a call, or added by hand
-CREATE TABLE IF NOT EXISTS followups (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    call_id     TEXT UNIQUE,             -- one per call; empty when added by hand
-    name        TEXT NOT NULL DEFAULT '',
-    phone       TEXT NOT NULL DEFAULT '',
-    note        TEXT NOT NULL DEFAULT '',
-    status      TEXT NOT NULL DEFAULT 'open',   -- open | done
-    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
-    done_at     TEXT
-);
-"""
+        @event.listens_for(eng, "connect")
+        def _fk_on(con, _):  # noqa: ANN001
+            con.execute("PRAGMA foreign_keys=ON")
 
-# columns added after the first version: (table, column, definition)
-ADDED = [
-    ("appointments", "reminder_status", "TEXT NOT NULL DEFAULT ''"),  # '' | sent | confirmed
-    ("appointments", "reminder_at", "TEXT"),
-    ("calls", "caller_phone", "TEXT"),
-]
+        return eng
+    return create_engine(url, pool_size=10, max_overflow=10, pool_pre_ping=True, pool_recycle=1800)
 
 
-def _add_columns(con) -> None:
-    for table, column, definition in ADDED:
-        if column not in {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}:
-            con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+def engine() -> Engine:
+    eng = _engine_for(settings().database_url)
+    _ready(eng)
+    return eng
+
+
+_made: set[int] = set()
+
+
+def _ready(eng: Engine) -> None:
+    """Create any table that is missing (first start, or a table added in an update)."""
+    if id(eng) in _made:
+        return
+    from . import models  # noqa: F401 - registers the tables
+    from .migrate import upgrade
+
+    models.Base.metadata.create_all(eng)
+    upgrade(eng)
+    _made.add(id(eng))
+
+
+_makers: dict[int, sessionmaker] = {}
 
 
 @contextmanager
-def connect():
-    path = Path(settings().db_path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(path, timeout=10)
-    con.row_factory = sqlite3.Row
+def session():
+    eng = engine()
+    maker = _makers.get(id(eng)) or _makers.setdefault(id(eng), sessionmaker(bind=eng, expire_on_commit=False))
+    db: Session = maker()
     try:
-        con.executescript(SCHEMA)
-        _add_columns(con)
-        yield con
-        con.commit()
+        yield db
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     finally:
-        con.close()
+        db.close()

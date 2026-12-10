@@ -1,71 +1,81 @@
-# Clinic voice receptionist
+# Greatodeal CRM and AI agents
 
-An AI receptionist for a dental clinic. It answers the call, books the visit into a
-calendar during the call, and afterwards leaves the front desk a summary with a
-hot / follow up / cold mark and the next step.
+A CRM for UAE businesses with three AI agents that share one brain and one set of tools:
 
-- `/` is the demo page: one button, talk to the receptionist in the browser.
-- `/dashboard` is the front desk view: calls, summaries, lead marks, visits booked.
+- **AI call agent**: answers calls in the browser or on a phone number, calls new leads back, books into the calendar.
+- **AI chat agent**: answers the website chat bubble and WhatsApp, with the same tools.
+- **CRM**: contacts, pipeline, inbox, calls, calendar, follow-ups, catalogue, reminders, team, settings.
+
+Four niches, each with its own words, pipeline, fields, hours, agent job and demo data (`app/niches.py`):
+real estate, clinics and doctors, beauty salons and spas, car rental and dealers.
+
+Many companies on one PostgreSQL database. Every row carries `company_id`; one company never sees another.
+
+## Pages
+
+| Address | Who | What |
+|---|---|---|
+| `/` | anyone | the landing page |
+| `/c/<slug>` | anyone | a business's AI page: talk to its call agent, chat with its chat agent |
+| `/widget.js` | the business's website | the chat bubble: `<script src=".../widget.js" data-key="..." async></script>` |
+| `/login`, `/app` | the business and its team | the dashboard |
+| `/go/<token>` | a prospect or new team member | a one-click link that signs them in |
+| `/app#admin` | the platform admin | all companies, make a demo, connections |
 
 ## How it works
 
 ```
-caller  <-- voice -->  voice platform (Retell AI)  -- signed HTTPS -->  this app
-                                                      /tools/*            calendar (booking.py)
-                                                      /webhooks/retell    call summary and lead mark
+caller  <-- voice -->  voice platform (Retell)  -- signed -->  /voice/tools/*   (search, book, move, cancel, save lead, call back)
+                                                             /voice/webhook   (summary, lead mark, next step -> CRM)
+WhatsApp  -- Meta Cloud API, signed -->  /whatsapp/webhook  -> chat agent -> reply on WhatsApp
+website chat bubble  -->  /chat/<key>/*  -> chat agent
 ```
 
-The platform does the listening and speaking. This app holds everything that is
-ours: the receptionist's instructions (`app/agent_spec.py`), the calendar
-(`app/booking.py`) and the call records. Every request from the platform is checked
-against its signature, so nobody else can book or read anything.
+- `app/tools.py`: what the agents can do. `app/schedule.py`: the calendar. `app/crm.py`: contacts and timeline.
+- `app/voice.py`: one shared voice agent per niche; each call gets the company's facts as dynamic variables.
+- `app/chat.py`: the chat agent (Claude) with the same tools. A person can take over any chat.
+- `app/jobs.py`: WhatsApp reminders the day before a booking (needs an approved template with 5 values: name, what, day, time, business).
 
-## Run it on your computer
+## On a laptop
 
 ```
 python -m venv .venv
-.venv\Scripts\pip install -r requirements.txt      (Linux: .venv/bin/pip)
-copy .env.example .env                             (Linux: cp)
+.venv\Scripts\pip install -r requirements.txt
+copy .env.example .env        (set SECRET_KEY, ADMIN_EMAIL, ADMIN_PASSWORD; DATABASE_URL empty = SQLite)
 .venv\Scripts\python -m pytest -q
-.venv\Scripts\uvicorn app.main:app --port 8200
+.venv\Scripts\uvicorn app.main:app --port 8300
 ```
 
-The page opens without keys, but a call needs the server to be on a public https
-address, because the platform calls the tools during the call.
+## On the VPS (one time)
 
-## Put it live (one time)
+```
+# database
+sudo -u postgres psql -c "CREATE USER greatodeal_crm WITH PASSWORD 'a-long-password';"
+sudo -u postgres psql -c "CREATE DATABASE greatodeal_crm OWNER greatodeal_crm;"
 
-1. Create an account at retellai.com. New accounts get free credit for test calls.
-2. In its dashboard, API Keys: copy the secret key that has the webhook badge.
-   Public Keys: add a public key and allow your subdomain (and `localhost`).
-3. On the server:
-   ```
-   git clone <your repo> /var/www/clinic-voice && cd /var/www/clinic-voice
-   python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-   cp .env.example .env && nano .env        # keys, PUBLIC_BASE_URL, DASHBOARD_PASSWORD
-   mkdir -p data && chown www-data:www-data data
-   cp deploy/clinic-voice.service /etc/systemd/system/ && systemctl enable --now clinic-voice
-   ```
-4. nginx and https: see `deploy/nginx.conf`.
-5. Create the receptionist on the platform (also saves her ids into `.env`):
-   ```
-   .venv/bin/python -m app.setup_agent && systemctl restart clinic-voice
-   ```
-6. Open the subdomain and press Start the call.
+# app
+git clone <repo> /var/www/greatodeal-crm && cd /var/www/greatodeal-crm && git checkout crm
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+cp .env.example .env && nano .env
+mkdir -p data && chown -R www-data:www-data data && chown www-data:www-data .env && chmod 600 .env
+cp deploy/crm.service /etc/systemd/system/greatodeal-crm.service && systemctl enable --now greatodeal-crm
+cp deploy/nginx.conf /etc/nginx/sites-available/greatodeal-crm.conf
+ln -s /etc/nginx/sites-available/greatodeal-crm.conf /etc/nginx/sites-enabled/ && nginx -t && systemctl reload nginx
+certbot --nginx -d crm.greatodeal.tech
+.venv/bin/python -m app.check
+```
 
-Later updates: `bash deploy/update.sh`. After changing the instructions or the
-clinic details, run step 5 again.
+Then sign in at `/login` with ADMIN_EMAIL, open **Connections**, and press **Set up voice agents** (needs RETELL_API_KEY and PUBLIC_BASE_URL).
 
-## A new clinic
+Later updates: `bash /var/www/greatodeal-crm/deploy/update.sh` (tests first; the running app is kept if they fail).
 
-- Clinic name, address, phone, timezone, agent name: `.env`.
-- Opening hours and visit length: the top of `app/booking.py`.
-- Their own booking system: replace the five functions in `app/booking.py`, keeping
-  the same answers. Nothing else changes.
-- A real phone number: buy or connect one on the platform and point it at the agent.
+## WhatsApp
 
-## Before real patients
+1. developers.facebook.com: one app with the WhatsApp product. Put its App secret in `WHATSAPP_APP_SECRET`.
+2. Webhook: callback `https://crm.greatodeal.tech/whatsapp/webhook`, verify token = `WHATSAPP_VERIFY_TOKEN`, subscribe to `messages`.
+3. Each business: in its Settings, the phone number ID and a permanent access token of its own WhatsApp Business number.
 
-This build is a demo with a made-up clinic. For a real US clinic, sign a BAA with
-the voice platform, turn on its HIPAA settings, host this app where patient data is
-allowed to live, and replace the SQLite file with the clinic's system.
+## UAE notes
+
+- AI calls to leads go out 9 AM to 6 PM business time only, and never to contacts marked Do not call.
+- Clinics: the agents never give medical advice and send emergencies to 998. For real patient data, check where data may be hosted and sign the voice platform's data agreement first.

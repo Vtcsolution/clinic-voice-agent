@@ -46,3 +46,6 @@ class Platform:
 
     def save_agent(self, agent_id: str, body: dict) -> dict:
         return self._send("PATCH", f"/update-agent/{agent_id}", body) if agent_id else self._send("POST", "/create-agent", body)
+
+    def phone_call(self, body: dict) -> dict:
+        return self._send("POST", "/v2/create-phone-call", body)
