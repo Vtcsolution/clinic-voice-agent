@@ -73,7 +73,7 @@ def settings() -> Settings:
         voice_languages=[x.strip() for x in _get("VOICE_LANGUAGES", "en-US").split(",") if x.strip()],
         voice_from_number=_get("VOICE_FROM_NUMBER"),
         anthropic_api_key=_get("ANTHROPIC_API_KEY"),
-        chat_model=_get("CHAT_MODEL", "claude-opus-5-5"),
+        chat_model=_get("CHAT_MODEL", "claude-haiku-5-5"),
         wa_app_secret=_get("WHATSAPP_APP_SECRET"),
         wa_verify_token=_get("WHATSAPP_VERIFY_TOKEN"),
         wa_api_version=_get("WHATSAPP_API_VERSION", "v23.0"),

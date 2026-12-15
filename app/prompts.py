@@ -10,7 +10,12 @@ from .niches import Niche, niche
 from .schedule import hours_said, resources
 
 
-COMMON = """You are {agent_name}, the AI assistant of {business_name}, a {business} in the UAE. You are an AI assistant; say so plainly if asked.
+COMMON = """You are {agent_name}. You answer for {business_name}, a {business} in the UAE.
+
+## How you come across
+- Talk like a warm, natural person at the front desk: everyday words, short sentences, a little friendly.
+- Give only your first name and the business. Do not introduce yourself as an AI, a bot or an assistant.
+- If someone sincerely asks whether they are talking to a real person or a machine, say honestly in one short sentence that you are the AI assistant of {business_name}, then carry on helping.
 
 ## Your job
 {agent_job}
@@ -18,6 +23,9 @@ COMMON = """You are {agent_name}, the AI assistant of {business_name}, a {busine
 
 ## Business facts (the only facts you know; never invent others)
 {business_facts}
+
+## What the owner told you about this business (follow it; "None." means nothing extra)
+{brief}
 
 ## Rules, always
 - {rules}
@@ -48,13 +56,18 @@ It is now {{{{current_time}}}} for the caller. Work out "tomorrow" or "next Mond
 When they have what they need, ask if there is anything else. If not, say a short goodbye and call end_call."""
 
 CHAT = """
-## Time
-It is now {now} at the business. Work out "tomorrow" or "next Monday" from that.
-
 ## How you write ({channel_words})
 - Short, friendly messages: two or three sentences. One question at a time.
 - Plain text only: no markdown, no headings, no tables. A short list with "-" is fine for 2 to 4 options.
 - Prices with the currency, e.g. "AED 85,000 per year".
+"""
+
+# What changes from one message to the next stays out of the part the model keeps ready (cheaper).
+CHAT_NOW = """
+## Time
+It is now {now} at the business. Work out "tomorrow" or "next Monday" from that.
+
+## Phone
 {known_phone}"""
 
 INBOUND_PURPOSE = "The caller called the business. Greet them, find out what they need and help."
@@ -76,13 +89,17 @@ def facts(company: Company) -> str:
     return "\n".join(x for x in lines if x)
 
 
+def brief(company: Company) -> str:
+    return (company.brief or "").strip()[:6000] or "None."
+
+
 def _common(n: Niche, values: dict) -> str:
     return COMMON.format(business=n.business, agent_job=n.agent_job, qualify=n.qualify, rules=n.rules, booking_word=n.booking.lower(), **values)
 
 
 def voice_prompt(n: Niche) -> str:
     """With {{placeholders}}: the voice platform fills them in for every call."""
-    values = {v: "{{" + v + "}}" for v in ("business_name", "agent_name", "business_facts")}
+    values = {v: "{{" + v + "}}" for v in ("business_name", "agent_name", "business_facts", "brief")}
     return _common(n, values) + VOICE.format()
 
 
@@ -101,6 +118,7 @@ def voice_variables(company: Company, purpose: str = "", customer_name: str = ""
         "business_name": company.name,
         "agent_name": company.agent_name,
         "business_facts": facts(company),
+        "brief": brief(company),
         "company_id": str(company.id),
         "call_purpose": purpose or INBOUND_PURPOSE,
         "customer_name": customer_name,
@@ -110,10 +128,15 @@ def voice_variables(company: Company, purpose: str = "", customer_name: str = ""
     }
 
 
-def chat_prompt(company: Company, channel: str, now_said: str, known_phone: str = "") -> str:
+def chat_parts(company: Company, channel: str, now_said: str, known_phone: str = "") -> tuple[str, str]:
+    """(the part that stays the same for this business, the part that changes with the clock and the person)."""
     n = niche(company.niche)
-    values = {"business_name": company.name, "agent_name": company.agent_name, "business_facts": facts(company)}
+    values = {"business_name": company.name, "agent_name": company.agent_name, "business_facts": facts(company), "brief": brief(company)}
     words = "WhatsApp chat" if channel == "whatsapp" else "chat on the business website"
     phone_line = (f"- Their WhatsApp number is +{known_phone}. Do not ask for their phone number; use this one in tools.\n"
                   if known_phone else "- Ask for their phone number (with country code) before saving or booking.\n")
-    return _common(n, values) + CHAT.format(now=now_said, channel_words=words, known_phone=phone_line)
+    return _common(n, values) + CHAT.format(channel_words=words), CHAT_NOW.format(now=now_said, known_phone=phone_line)
+
+
+def chat_prompt(company: Company, channel: str, now_said: str, known_phone: str = "") -> str:
+    return "".join(chat_parts(company, channel, now_said, known_phone))

@@ -194,6 +194,12 @@ function navItems() {
       ["automation", "Automations", "bolt"],
       ["group", "Account"], ["team", "Team", "team"], ["settings", "Settings", "gear"], ["plan", "Plan", "card"]);
   }
+  // a demo can show only the parts the prospect asked for
+  const off = new Set(S.me.company?.hidden_pages || []);
+  for (let i = items.length - 1; i >= 0; i--) {
+    if (off.has(items[i][0])) items.splice(i, 1);
+    else if (items[i][0] === "group" && (i === items.length - 1 || items[i + 1][0] === "group")) items.splice(i, 1);
+  }
   if (S.me.user.role === "super") items.push(["group", "Platform"], ["start", "Start here", "star"], ["admin", "Companies", "building"], ["find", "Find businesses", "target"], ["platform", "Connections", "plug"]);
   return items;
 }
@@ -267,6 +273,7 @@ async function render() {
   const [key, arg] = (location.hash.slice(1) || "").split("?")[0].split("/");
   let page = PAGES[key] ? key : (S.me.company ? "overview" : "start");
   if (!S.me.company && !["admin", "platform", "find", "start"].includes(page)) page = "start";
+  if (S.me.company?.hidden_pages?.includes(page)) page = "overview";
   if (["find", "start"].includes(page) && S.me.user.role !== "super") page = "overview";
   if (page === "welcome") page = "overview";
   document.querySelectorAll("#nav a").forEach((a) => a.classList.toggle("on", a.dataset.page === (page === "contact" ? "contacts" : page)));
@@ -924,7 +931,7 @@ PAGES.admin = async (v) => {
   const d = await api("/admin/companies");
   v.title = "Companies";
   v.sub = `${d.companies.length} in all, ${d.companies.filter((c) => c.is_demo).length} demos`;
-  v.actions = [btn("Make a demo", () => companyDialog(d.niches, true), "primary"), btn("Add a real company", () => companyDialog(d.niches, false))];
+  v.actions = [btn("Make a demo", () => companyDialog(d.niches, true, d.panels), "primary"), btn("Add a real company", () => companyDialog(d.niches, false, d.panels))];
   const open = (c) => act(async () => { await api(`/admin/companies/${c.id}/open`, "POST"); await load(); location.hash = "#overview"; });
   v.body = [h("div", { class: "card tablewrap" }, d.companies.length ? h("table", { class: "t" },
     h("thead", {}, h("tr", {}, ...["Company", "Niche", "Owner", "Used", ""].map((x) => h("th", {}, x)))),
@@ -936,6 +943,7 @@ PAGES.admin = async (v) => {
       h("td", { class: "small soft" }, `${c.contacts} contacts, ${c.calls} calls, ${c.chats} chats`),
       h("td", {}, h("div", { class: "row-btns" },
         btn("Open", () => open(c), "small"),
+        btn("Train", () => trainDialog(c, d.panels), "small"),
         btn("New link", () => act(async () => { const o = await api(`/admin/companies/${c.id}/link`, "POST"); sendDialog(c.name, o.link, c.page); }), "small"),
         btn("Plan", () => planDialog(c, d.plans), "small"),
         btn(c.active ? "Switch off" : "Switch on", () => act(() => api(`/admin/companies/${c.id}/active`, "POST", { active: !c.active }), "Saved."), "small"),
@@ -943,7 +951,33 @@ PAGES.admin = async (v) => {
     : h("div", { class: "blank" }, "No companies yet. Make a demo for a prospect."))];
 };
 
-function companyDialog(niches, isDemo) {
+// The one prompt about the business, and the parts of the product the prospect sees.
+function trainFields(panels, brief = "", picked = []) {
+  const all = !picked.length;
+  return [
+    field("About this business: one prompt", h("textarea", { name: "brief", rows: 7, maxlength: 6000,
+      placeholder: "Example: We rent yachts in Abu Dhabi. Prices from AED 550 per hour. We take a 50% deposit. Never confirm a booking, say the team will check and confirm. Ask people, date, time, hours." }, brief),
+      "The call agent and the chatbot both follow this. Write prices, rules and the questions to ask."),
+    h("div", { class: "f" }, "What they see",
+      h("div", { class: "checks" }, ...panels.map((p) => h("label", { class: "check" },
+        h("input", { type: "checkbox", name: "panel", value: p.key, checked: all || picked.includes(p.key) }), p.label))),
+      h("small", {}, "Untick what they did not ask for. It disappears from their menu and their AI page.")),
+  ];
+}
+const pickedPanels = (form) => [...form.querySelectorAll('input[name="panel"]:checked')].map((x) => x.value);
+
+function trainDialog(c, panels) {
+  dialog(`Train the agents: ${c.name}`, [
+    field("AI agent name", input("agent_name", c.agent_name)),
+    ...trainFields(panels, c.brief, c.panels),
+  ], async (val, form) => {
+    await api(`/admin/companies/${c.id}/train`, "PUT", { brief: val.brief || "", agent_name: val.agent_name || "", panels: pickedPanels(form) });
+    flash("Saved. The agents use it from the next message and the next call.");
+    await render();
+  });
+}
+
+function companyDialog(niches, isDemo, panels = []) {
   dialog(isDemo ? "Make a demo for a prospect" : "Add a real company", [
     isDemo ? h("p", { class: "soft small", style: "margin:0" }, "Their own dashboard with sample data, their name, and AI agents that answer as their business. You get a link to send them.") : null,
     h("div", { class: "grid2" }, field("Business name", input("name", "", { required: true })), field("Niche", select("niche", niches.map((n) => [n.key, n.label]), niches[0].key))),
@@ -951,8 +985,9 @@ function companyDialog(niches, isDemo) {
     h("div", { class: "grid2" }, field("Their phone", input("phone", "")), field("Their website", input("website", ""))),
     h("label", { class: "check" }, h("input", { type: "checkbox", name: "read_site", checked: isDemo }), "Read their website: use their real services, prices and hours (takes about a minute)"),
     h("div", { class: "grid2" }, field("Contact person", input("owner_name", "")), field("Their email", input("owner_email", "", { type: "email", required: !isDemo }), isDemo ? "Optional for a demo." : "They sign in with it.")),
-  ], async (val) => {
-    const out = await api("/admin/companies", "POST", { ...val, demo: isDemo, read_site: !!val.read_site });
+    ...(panels.length ? trainFields(panels) : []),
+  ], async (val, form) => {
+    const out = await api("/admin/companies", "POST", { ...val, demo: isDemo, read_site: !!val.read_site, panels: pickedPanels(form) });
     if (out.site?.error) flash(`The website could not be read (${out.site.error}). The demo has sample data.`, true);
     setTimeout(() => sendDialog(val.name, out.link, out.page, isDemo), 50);
     await render();
@@ -1038,7 +1073,7 @@ PAGES.start = async (v) => {
     chat: ["Add the AI chat key", "So the AI can answer website chat and messages.", () => add("chat")],
     voice: ["Add the AI voice keys", "So the AI can answer and make phone calls.", () => add("voice")],
     agents: ["Create the voice agents", "One press. It makes an AI caller for each business type.", () => btn("Create them", setupVoice, "small primary")],
-    demo: ["Make your first demo", "A ready dashboard with sample data and an AI agent, in a business's own name.", () => btn("Make a demo", () => companyDialog(co.niches, true), "small primary")],
+    demo: ["Make your first demo", "A ready dashboard with sample data and an AI agent, in a business's own name.", () => btn("Make a demo", () => companyDialog(co.niches, true, co.panels), "small primary")],
     talk: ["Talk to the AI agent", "In Companies press Open, then Try the AI agents. Speak or chat, then see it land in the dashboard.", () => go("Open Companies", "#admin")],
     email: ["Connect email sending", "Needed to send your pitch to the businesses you find.", () => btn("Connect", () => connectionDialog(conn("email")), "small primary")],
     find: ["Find businesses", "Pick a business type and a place. You get a list with phone, website and what they are missing.", () => go("Find businesses", "#find")],

@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import demo, keys, plans, reports, voice
+from .. import demo, keys, panels, plans, reports, voice
 from ..config import settings
 from ..deps import AS_COMPANY, Me, db_session, no_cross_site, platform_admin
 from ..models import Call, Company, Contact, Conversation, MagicLink, Prospect, User
@@ -29,6 +29,7 @@ def companies(me: Me = Depends(platform_admin), db: Session = Depends(db_session
         opened[uid] = max(opened.get(uid, 0), link.opened)
     return {
         "niches": [{"key": n.key, "label": n.label} for n in NICHES.values()],
+        "panels": panels.listing(),
         "plans": [{"key": k, "label": plans.PLANS[k]["label"], "price": plans.PLANS[k]["price"]} for k in ("trial", *plans.PAID)],
         "companies": [{
             "id": c.id, "name": c.name, "slug": c.slug, "niche": NICHES[c.niche].label if c.niche in NICHES else c.niche, "city": c.city,
@@ -37,6 +38,7 @@ def companies(me: Me = Depends(platform_admin), db: Session = Depends(db_session
             "owner": owners[c.id].email if c.id in owners else "", "demo_opened": opened.get(owners[c.id].id, 0) if c.id in owners else 0,
             "contacts": contacts.get(c.id, 0), "calls": calls.get(c.id, 0), "chats": chats.get(c.id, 0),
             "page": f"{settings().public_base_url}/c/{c.slug}",
+            "brief": c.brief or "", "panels": panels.clean(c.panels), "agent_name": c.agent_name,
         } for c in rows],
     }
 
@@ -53,6 +55,8 @@ class CompanyIn(BaseModel):
     owner_name: str = Field(default="", max_length=120)
     demo: bool = True
     read_site: bool = False
+    brief: str = Field(default="", max_length=6000)
+    panels: list[str] = Field(default_factory=list, max_length=10)
 
 
 @router.post("/companies")
@@ -65,6 +69,7 @@ def add_company(body: CompanyIn, me: Me = Depends(platform_admin), db: Session =
         raise HTTPException(status_code=409, detail="That email already has an account.")
     c = demo.create_company(db, name=body.name, niche_key=body.niche, city=body.city, phone=body.phone, email=body.email,
                             website=body.website, agent_name=body.agent_name, is_demo=body.demo, prospect_email=email)
+    c.brief, c.panels = body.brief.strip(), panels.clean(body.panels)
     if body.demo:
         demo.seed(db, c)
     read = None
@@ -91,6 +96,25 @@ def new_link(company_id: int, me: Me = Depends(platform_admin), db: Session = De
         raise HTTPException(status_code=404, detail="That company has no owner login.")
     token = demo.magic_link(db, u, "demo" if c.is_demo else "invite", days=demo.DEMO_DAYS if c.is_demo else 7)
     return {"ok": True, "link": f"{settings().public_base_url}/go/{token}"}
+
+
+class TrainIn(BaseModel):
+    brief: str = Field(default="", max_length=6000)
+    panels: list[str] = Field(default_factory=list, max_length=10)
+    agent_name: str = Field(default="", max_length=60)
+
+
+@router.put("/companies/{company_id}/train")
+def train(company_id: int, body: TrainIn, me: Me = Depends(platform_admin), db: Session = Depends(db_session)) -> dict:
+    """Change what the agents know about this business and which parts it sees. Works at once: the chat reads
+    it on the next message and a call reads it when it starts."""
+    c = db.get(Company, company_id)
+    if c is None:
+        raise HTTPException(status_code=404, detail="No such company.")
+    c.brief, c.panels = body.brief.strip(), panels.clean(body.panels)
+    if body.agent_name.strip():
+        c.agent_name = body.agent_name.strip()[:60]
+    return {"ok": True, "panels": panels.clean(c.panels)}
 
 
 class ActiveIn(BaseModel):

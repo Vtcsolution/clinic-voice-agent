@@ -156,7 +156,15 @@ try {
     $("lines-to-try").replaceChildren(...cfg.demo_lines.map((t) => Object.assign(document.createElement("li"), { textContent: `"${t}"` })));
   }
   if (cfg.voice.ready) { button.disabled = false; say("Ready when you are."); } else say("The phone agent is not switched on yet. The chat works.", true);
-  await startChat();
+  // a demo can show only the call agent, or only the chat
+  const chatbox = document.querySelector(".chatbox");
+  phone.hidden = cfg.show_call === false;
+  chatbox.hidden = cfg.show_chat === false;
+  document.querySelector("main.two").classList.toggle("one", phone.hidden || chatbox.hidden);
+  if (phone.hidden || chatbox.hidden) {
+    $("lede").replaceChildren(`${phone.hidden ? "Chat" : "Call"} any time. ${cfg.agent} answers questions, books you in, and passes everything to the team.`);
+  }
+  if (!chatbox.hidden) await startChat();
 } catch (e) {
   say(e.message, true);
 }

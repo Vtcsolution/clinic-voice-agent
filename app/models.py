@@ -51,6 +51,8 @@ class Company(Base):
     greeting: Mapped[str] = mapped_column(String(400), default="")
     knowledge: Mapped[str] = mapped_column(Text, default="")         # facts and FAQ the agents may use
     ai_chat_on: Mapped[bool] = mapped_column(Boolean, default=True)
+    brief: Mapped[str] = mapped_column(Text, default="")             # the one prompt about this business, typed when the demo is made
+    panels: Mapped[list | None] = mapped_column(JSON, default=list, nullable=True)   # the parts this business sees; empty = all (see panels.py)
     voice_agent_id: Mapped[str] = mapped_column(String(80), default="")   # its own voice agent; empty = the niche's shared one
     voice_llm_id: Mapped[str] = mapped_column(String(80), default="")
     voice_from_number: Mapped[str] = mapped_column(String(30), default="")

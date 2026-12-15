@@ -43,3 +43,6 @@
 .steps b { display: block; font-size: 15px; margin-bottom: 4px; }
 .section-title { font-size: 22px; margin: 26px 0 12px; }
 @media (max-width: 900px) { .two, .hero, .niches, .steps { grid-template-columns: 1fr; } }
+
+.two.one { grid-template-columns: minmax(0, 620px); justify-content: center; }
+.two > [hidden] { display: none; }

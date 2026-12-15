@@ -250,3 +250,6 @@ h2.h, h3.h { font-size: 15px; margin: 18px 0 8px; }
 .conn .t { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .conn p { margin: 0; flex: 1; }
 @media (max-width: 640px) { .step { flex-wrap: wrap; } }
+
+.checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 6px 14px; margin: 6px 0; }
+textarea { width: 100%; font: inherit; }

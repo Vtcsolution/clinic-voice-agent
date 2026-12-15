@@ -18,7 +18,7 @@ from .niches import niche
 from .tools import Ctx, definitions, run
 
 log = logging.getLogger("chat")
-HISTORY = 30          # messages the agent reads back
+HISTORY = 16          # messages the agent reads back (fewer = cheaper)
 MAX_STEPS = 6         # tool rounds per customer message
 OFFLINE = "Thanks for your message. Our team will reply here shortly."
 
@@ -82,16 +82,19 @@ def think(db: Session, company: Company, conv: Conversation, client=None) -> str
         return ""
     known = conv.external_id if conv.channel == "whatsapp" else ""
     clock = schedule.now(company)
-    system = prompts.chat_prompt(company, conv.channel, f"{clock.strftime('%A %d %B %Y, %H:%M')}", known)
+    same, changing = prompts.chat_parts(company, conv.channel, f"{clock.strftime('%A %d %B %Y, %H:%M')}", known)
     if conv.contact_id:
         c = db.get(Contact, conv.contact_id)
         if c:
-            system += f"\n## Who this is\nA known {niche(company.niche).contact.lower()}: {c.name or 'no name yet'}, phone +{c.phone}. {c.interest}\n"
+            changing += f"\n## Who this is\nA known {niche(company.niche).contact.lower()}: {c.name or 'no name yet'}, phone +{c.phone}. {c.interest}\n"
+    # The tools and the business part are the same for every message, so the model keeps them ready
+    # and later messages cost much less. Only the clock and the person are read fresh.
+    system = [{"type": "text", "text": same, "cache_control": {"type": "ephemeral"}}, {"type": "text", "text": changing}]
     ctx = Ctx(company=company, channel=conv.channel, known_phone=known)
     client = client or _client()
     words = ""
     for _ in range(MAX_STEPS):
-        r = client.messages.create(model=settings().chat_model, max_tokens=1024, system=system, tools=_tools(company), messages=messages)
+        r = client.messages.create(model=settings().chat_model, max_tokens=600, system=system, tools=_tools(company), messages=messages)
         content, calls = [], []
         for block in r.content:
             if block.type == "text":

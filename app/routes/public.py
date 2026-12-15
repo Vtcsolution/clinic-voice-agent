@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import automation, chat, demo, leads, voice
+from .. import automation, chat, demo, leads, panels, voice
 from ..config import settings
 from ..deps import COOKIE, Limiter, client_ip, db_session
 from ..models import Appointment, Company, Contact, Conversation, Message, User
@@ -93,7 +93,8 @@ def business(slug: str, db: Session = Depends(db_session)) -> dict:
     n = niche(c.niche)
     return {"name": c.name, "niche": n.key, "niche_label": n.label, "agent": c.agent_name, "city": c.city, "hours": hours_said(c),
             "name_check": n.name_check, "booking": n.booking, "item": n.item, "demo_lines": n.demo_lines, "is_demo": c.is_demo, "chat_key": c.chat_key,
-            "voice": voice.web_call_config(db, c), "brand": settings().brand}
+            "voice": voice.web_call_config(db, c), "brand": settings().brand,
+            "show_call": panels.has(c, "calls"), "show_chat": panels.has(c, "chat")}
 
 
 # ------------------------------------------------------------------ the chat bubble

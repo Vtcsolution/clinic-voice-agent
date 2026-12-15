@@ -300,7 +300,11 @@ def test_the_chat_agent_books_through_its_tools_and_links_the_chat_to_the_contac
         assert conv.contact_id and db.get(Contact, conv.contact_id).name == "Lina Haddad"
         # the tool result went back to the model, and the prompt carries the business facts
         assert model.seen[1]["messages"][-1]["content"][0]["type"] == "tool_result"
-        assert "Chat Clinic" in model.seen[0]["system"] and "Daman" in model.seen[0]["system"]
+        system = model.seen[0]["system"]
+        words = "".join(b["text"] for b in system)
+        assert "Chat Clinic" in words and "Daman" in words
+        # the business part is kept ready by the model (cheaper); the clock is in the part read fresh
+        assert system[0]["cache_control"] == {"type": "ephemeral"} and "It is now" not in system[0]["text"] and "It is now" in system[1]["text"]
         # a second answer for the same message is never made
         assert chat.answer(db, c, conv, client=FakeModel([("text", "again")])) is None
 

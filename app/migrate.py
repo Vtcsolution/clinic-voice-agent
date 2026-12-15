@@ -8,7 +8,10 @@ from sqlalchemy import inspect, text
 from sqlalchemy.engine import Engine
 
 # (table, column, SQL type and default)
-ADDED: list[tuple[str, str, str]] = []
+ADDED: list[tuple[str, str, str]] = [
+    ("companies", "brief", "TEXT DEFAULT ''"),
+    ("companies", "panels", "JSON"),
+]
 
 
 def upgrade(eng: Engine) -> None:
