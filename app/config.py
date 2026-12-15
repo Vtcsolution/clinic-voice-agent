@@ -46,6 +46,7 @@ class Settings:
     wa_api_version: str
     # jobs
     jobs_on: bool
+    geo_on: bool          # look up the country and city of a demo visitor (their address goes to a lookup service)
     # email (weekly reports): any SMTP account
     smtp_host: str
     smtp_port: int
@@ -78,6 +79,7 @@ def settings() -> Settings:
         wa_verify_token=_get("WHATSAPP_VERIFY_TOKEN"),
         wa_api_version=_get("WHATSAPP_API_VERSION", "v23.0"),
         jobs_on=_get("JOBS_ON", "1") == "1",
+        geo_on=_get("GEO_ON", "1") == "1",
         smtp_host=_get("SMTP_HOST"),
         smtp_port=int(_get("SMTP_PORT", "465") or 465),
         smtp_user=_get("SMTP_USER"),

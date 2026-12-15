@@ -272,3 +272,53 @@ textarea { width: 100%; font: inherit; }
 @media (max-width: 640px) { .panel.waiting .item .row-btns { width: 100%; } .panel.waiting .item .row-btns .btn { flex: 1; } }
 @media (prefers-reduced-motion: reduce) { .bell.ringing svg { animation: none; } }
 .panel.waiting .grow.link { cursor: pointer; }
+
+/* ---------------------------------------------------------------- motion: small, quick, never in the way */
+.btn, .tabs button, #nav a, .bell, input, select, textarea, .pill { transition: background-color .16s ease, border-color .16s ease, color .16s ease, box-shadow .16s ease, transform .12s ease; }
+.btn:active { transform: scale(.97); }
+.btn.primary:hover { box-shadow: 0 6px 16px rgba(14, 111, 99, .22); }
+.panel, .stat, .card, .deal { transition: box-shadow .2s ease, transform .2s ease, border-color .2s ease; }
+.stat:hover, .deal:hover { transform: translateY(-2px); box-shadow: 0 10px 24px rgba(15, 31, 43, .09); }
+.item.link, table.t tbody tr { transition: background-color .15s ease; }
+table.t tbody tr:hover { background: rgba(14, 111, 99, .035); }
+#nav a:hover { transform: translateX(2px); }
+#page.enter > * { animation: rise .38s cubic-bezier(.2, .7, .2, 1) both; }
+#page.enter > *:nth-child(2) { animation-delay: .04s; }
+#page.enter > *:nth-child(3) { animation-delay: .08s; }
+#page.enter > *:nth-child(4) { animation-delay: .12s; }
+#page.enter > *:nth-child(n+5) { animation-delay: .16s; }
+#page.enter .stat { animation: rise .4s cubic-bezier(.2, .7, .2, 1) both; }
+#page.enter .stat:nth-child(2) { animation-delay: .04s; } #page.enter .stat:nth-child(3) { animation-delay: .08s; }
+#page.enter .stat:nth-child(4) { animation-delay: .12s; } #page.enter .stat:nth-child(5) { animation-delay: .16s; }
+#page.enter .stat:nth-child(n+6) { animation-delay: .2s; }
+#page.enter .funnel .fill { animation: grow .7s cubic-bezier(.2, .7, .2, 1) both; transform-origin: left center; }
+@keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+dialog[open] { animation: pop .2s cubic-bezier(.2, .8, .2, 1); }
+dialog[open]::backdrop { animation: fade .2s ease; }
+@keyframes pop { from { opacity: 0; transform: translateY(12px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+.flash:not([hidden]) { animation: toast .25s cubic-bezier(.2, .8, .2, 1); }
+@keyframes toast { from { opacity: 0; transform: translate(-50%, 14px); } to { opacity: 1; transform: translate(-50%, 0); } }
+.notices:not([hidden]) { animation: pop .16s ease; transform-origin: top right; }
+.panel.waiting { animation: glow 2.4s ease-in-out infinite; }
+@keyframes glow { 0%, 100% { box-shadow: 0 0 0 3px rgba(14, 111, 99, .10); } 50% { box-shadow: 0 0 0 6px rgba(14, 111, 99, .18); } }
+
+/* graphs on the admin's dashboard */
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 16px; margin-bottom: 16px; }
+.charts.three { grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); }
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart .bar { fill: var(--brand); transform-box: fill-box; transform-origin: center bottom; animation: up .6s cubic-bezier(.2, .7, .2, 1) both; }
+.chart .hit { fill: transparent; cursor: pointer; outline: none; }
+.chart .hit:hover { fill: rgba(15, 31, 43, .05); }
+.chart .axis { stroke: var(--line); stroke-width: 1; }
+.chart .grid { stroke: var(--line); stroke-width: 1; stroke-dasharray: 3 4; }
+.chart .lab { fill: var(--muted); font: 500 11px Inter, sans-serif; }
+.chart .tip { position: absolute; top: -4px; transform: translateX(-50%); background: var(--ink); color: #fff; font-size: 12px; font-weight: 600; padding: 4px 9px; border-radius: 7px; white-space: nowrap; pointer-events: none; }
+@keyframes up { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001ms !important; animation-delay: 0s !important; transition-duration: .001ms !important; }
+}
+.funnel.tight .st { grid-template-columns: minmax(84px, 42%) 1fr 30px; }
+.funnel.tight .track { height: 14px; }

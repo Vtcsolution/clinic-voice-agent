@@ -200,7 +200,7 @@ function navItems() {
     if (off.has(items[i][0])) items.splice(i, 1);
     else if (items[i][0] === "group" && (i === items.length - 1 || items[i + 1][0] === "group")) items.splice(i, 1);
   }
-  if (S.me.user.role === "super") items.push(["group", "Platform"], ["start", "Start here", "star"], ["admin", "Companies", "building"], ["find", "Find businesses", "target"], ["platform", "Connections", "plug"]);
+  if (S.me.user.role === "super") items.push(["group", "Platform"], ["records", "Dashboard", "chart"], ["start", "Start here", "star"], ["admin", "Companies", "building"], ["find", "Find businesses", "target"], ["platform", "Connections", "plug"]);
   return items;
 }
 
@@ -274,9 +274,9 @@ async function render() {
   clearInterval(S.poll);
   const [key, arg] = (location.hash.slice(1) || "").split("?")[0].split("/");
   let page = PAGES[key] ? key : (S.me.company ? "overview" : "start");
-  if (!S.me.company && !["admin", "platform", "find", "start"].includes(page)) page = "start";
+  if (!S.me.company && !["admin", "platform", "find", "start", "records"].includes(page)) page = "start";
   if (S.me.company?.hidden_pages?.includes(page)) page = "overview";
-  if (["find", "start"].includes(page) && S.me.user.role !== "super") page = "overview";
+  if (["find", "start", "records"].includes(page) && S.me.user.role !== "super") page = "overview";
   if (page === "welcome") page = "overview";
   document.querySelectorAll("#nav a").forEach((a) => a.classList.toggle("on", a.dataset.page === (page === "contact" ? "contacts" : page)));
   const here = document.querySelector("#nav a.on")?.closest(".fold");
@@ -291,9 +291,132 @@ async function render() {
   $("sub").textContent = tr(view.sub);
   $("actions").replaceChildren(...view.actions);
   $("page").replaceChildren(...[view.body].flat());
+  if (S.shown !== page) {            // a new page slides in; the same page redrawn after a click stays still
+    S.shown = page;
+    $("page").classList.remove("enter"); void $("page").offsetWidth; $("page").classList.add("enter");
+    countUp();
+  }
   document.title = `${view.title} - ${S.me.company?.name || S.me.brand}`;
   counts();
 }
+
+// ---------------------------------------------------------------- motion and graphs
+
+const CALM = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+function countUp() {
+  if (CALM) return;
+  document.querySelectorAll("#page .stat b").forEach((el) => {
+    const end = Number(el.textContent);
+    if (!Number.isInteger(end) || end < 2 || el.textContent.trim() !== String(end)) return;
+    const t0 = performance.now(), ms = 600;
+    const step = (t) => {
+      const k = Math.min(1, (t - t0) / ms);
+      el.textContent = Math.round(end * (1 - (1 - k) ** 3));
+      if (k < 1 && el.isConnected) requestAnimationFrame(step); else el.textContent = end;
+    };
+    requestAnimationFrame(step);
+  });
+}
+
+const SVG = "http://www.w3.org/2000/svg";
+const svg = (tag, attrs = {}, ...kids) => {
+  const el = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  el.append(...kids);
+  return el;
+};
+const shortDay = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+
+// One measure per chart, one colour, bars from a zero line. Hover or tap a day for its number.
+function barChart(title, labels, values, word) {
+  const W0 = 380, H0 = 150, top = 18, base = 122, n = values.length, slot = W0 / n, bw = Math.max(2, Math.min(22, slot - 2));
+  const max = Math.max(1, ...values), total = values.reduce((a, b) => a + b, 0);
+  const tip = h("div", { class: "tip", hidden: true });
+  const g = svg("svg", { viewBox: `0 0 ${W0} ${H0}`, role: "img", "aria-label": `${title}: ${total} in ${n} days` });
+  g.append(svg("line", { x1: 0, x2: W0, y1: base + 0.5, y2: base + 0.5, class: "axis" }), svg("line", { x1: 0, x2: W0, y1: top + 0.5, y2: top + 0.5, class: "grid" }));
+  values.forEach((v, i) => {
+    const hgt = v ? Math.max(3, ((base - top) * v) / max) : 0, x = i * slot + (slot - bw) / 2;
+    if (v) g.append(svg("rect", { x, y: base - hgt, width: bw, height: hgt, rx: Math.min(4, bw / 2), class: "bar", style: `animation-delay:${i * 12}ms` }));
+    const hit = svg("rect", { x: i * slot, y: 0, width: slot, height: H0, class: "hit", tabindex: -1 });
+    const show = () => {
+      tip.hidden = false;
+      tip.textContent = `${shortDay(labels[i])}: ${v} ${word}`;
+      tip.style.left = `${Math.min(88, Math.max(12, ((i + 0.5) / n) * 100))}%`;
+    };
+    hit.addEventListener("mouseenter", show); hit.addEventListener("click", show);
+    g.append(hit);
+  });
+  [0, Math.floor((n - 1) / 2), n - 1].forEach((i, k) => g.append(Object.assign(
+    svg("text", { x: k === 0 ? 0 : k === 1 ? W0 / 2 : W0, y: H0 - 8, class: "lab", "text-anchor": k === 0 ? "start" : k === 1 ? "middle" : "end" }), { textContent: shortDay(labels[i]) })));
+  g.append(Object.assign(svg("text", { x: W0, y: 11, class: "lab", "text-anchor": "end" }), { textContent: `most in a day: ${max}` }));
+  const box = h("div", { class: "chart" }, g, tip);
+  box.addEventListener("mouseleave", () => { tip.hidden = true; });
+  return h("section", { class: "panel" }, h("h2", {}, title, h("span", { class: "muted small", style: "font-weight:500" }, `${total} in ${n} days`)), box);
+}
+
+function topList(title, rows, blank = "Nothing yet.") {
+  const max = Math.max(1, ...rows.map((r) => r.count));
+  return panel(title, rows.length ? h("div", { class: "funnel tight" }, ...rows.map((r) => h("div", { class: "st" },
+    h("span", {}, r.label), h("div", { class: "track" }, h("div", { class: "fill", style: `width:${(r.count / max) * 100}%` })), h("span", { class: "n" }, r.count))))
+    : h("div", { class: "blank" }, blank));
+}
+
+// ---------------------------------------------------------------- the admin's dashboard
+
+const REC = { days: 30, tab: "visits" };
+PAGES.records = async (v) => {
+  const d = await api(`/admin/records?days=${REC.days}`);
+  v.title = "Dashboard";
+  v.sub = "Your demos, who opened them and from where, what you sent, and how much the AI was used.";
+  v.actions = [btn("Make a demo", () => { location.hash = "#admin"; }, "primary")];
+  const t = d.totals;
+  const tile = (n, label) => h("div", { class: "stat" }, h("b", {}, n ?? 0), h("span", {}, label));
+  const place = (x) => [x.city, x.country].filter(Boolean).join(", ") || "Not known";
+  const tab = (k, label, n) => h("button", { class: REC.tab === k ? "on" : "", onclick: () => { REC.tab = k; render(); } }, `${label} ${n}`);
+  const table = (heads, rows, blank) => h("div", { class: "card tablewrap" }, rows.length
+    ? h("table", { class: "t" }, h("thead", {}, h("tr", {}, ...heads.map((x) => h("th", {}, x)))), h("tbody", {}, ...rows))
+    : h("div", { class: "blank" }, blank));
+  const openDemo = (id) => act(async () => { await api(`/admin/companies/${id}/open`, "POST"); await load(); location.hash = "#overview"; });
+  const lists = {
+    visits: () => table(["When", "Demo", "What they did", "From", "Browser and device", "Came from"], d.visits.map((x) => h("tr", {},
+      h("td", { class: "nowrap" }, when(x.at), x.hits > 1 ? h("div", { class: "muted small" }, `${x.hits} times, last ${ago(x.last_at)}`) : null),
+      h("td", {}, h("b", {}, x.company), x.email ? h("div", { class: "muted small" }, x.email) : null),
+      h("td", {}, pill(x.did, x.kind === "chat" || x.kind === "call" ? "ok" : x.kind === "dashboard" ? "brand" : "")),
+      h("td", { class: "small" }, place(x), h("div", { class: "muted" }, x.ip)),
+      h("td", { class: "small" }, `${x.browser} on ${x.system}`, h("div", { class: "muted" }, [x.device, x.language].filter(Boolean).join(", "))),
+      h("td", { class: "small soft" }, x.referrer ? x.referrer.replace(/^https?:\/\//, "").slice(0, 40) : "Direct link"))),
+    "No visit yet. When someone opens a demo link you sent, it shows here: when, from where and on which browser."),
+    demos: () => table(["Demo", "Their details", "Opened", "Used the AI", "What they told the AI", ""], d.demos.map((x) => h("tr", {},
+      h("td", {}, h("b", {}, x.name), " ", x.pitched ? pill("Pitched", "follow_up") : null, h("div", { class: "muted small" }, `Made ${when(x.created_at, false)}`)),
+      h("td", { class: "small" }, x.email || "", x.phone ? h("div", {}, x.phone) : null),
+      h("td", { class: "small" }, x.visits ? pill(`${x.visits} visits`, "ok") : pill("Not opened"), x.last_at ? h("div", { class: "muted" }, `last ${ago(x.last_at)}`) : null),
+      h("td", { class: "small" }, `${x.calls} calls, ${x.chats} chats`),
+      h("td", { class: "small" }, x.told.length ? x.told.map((p) => h("div", {}, h("b", {}, p.name || "No name"), ` ${[p.phone, p.email].filter(Boolean).join(", ")}`,
+        p.interest ? h("div", { class: "muted" }, p.interest) : null)) : h("span", { class: "muted" }, "Nothing yet")),
+      h("td", {}, h("div", { class: "row-btns" }, btn("Open", () => openDemo(x.id), "small"), h("a", { class: "btn small", href: `/c/${x.slug}`, target: "_blank", rel: "noopener" }, "AI page"))))),
+    "No demo yet. Make one in Companies or in Find businesses."),
+    sent: () => table(["Business", "Email", "Sent", "Opened", "Step"], d.sent.map((x) => h("tr", {},
+      h("td", {}, h("b", {}, x.name)), h("td", { class: "small" }, x.email),
+      h("td", { class: "small nowrap" }, x.at ? when(x.at) : h("span", { class: "muted" }, `Goes ${when(x.send_at)}`)),
+      h("td", { class: "small" }, !x.at ? "" : x.opens ? [pill(`Opened ${x.opens}x`, "ok"), h("div", { class: "muted" }, `last ${ago(x.opened_at)}`)] : pill("Not opened yet")),
+      h("td", {}, pill(...(STEP[x.status] || [x.status, ""]))))),
+    "No email sent yet. Send a pitch from Find businesses."),
+  };
+  v.body = [
+    h("div", { class: "tabs" }, ...[7, 30, 90].map((n) => h("button", { class: REC.days === n ? "on" : "", onclick: () => { REC.days = n; S.shown = ""; render(); } }, `${n} days`))),
+    h("div", { class: "stats" },
+      tile(t.demos, "Demos made"), tile(t.demos_opened, "Demos opened"), tile(t.visits, "Demo visits"), tile(t.visitors, "Different visitors"),
+      tile(t.emails, "Pitch emails sent"), tile(t.email_opened, "Emails opened"), tile(t.calls, "AI calls"), tile(t.chats, "AI chats"),
+      tile(t.companies, "Paying companies"), tile(t.won, "Businesses won")),
+    h("div", { class: "charts" },
+      barChart("Demo visits by day", d.labels, d.series.visits, "visits"), barChart("Demos made by day", d.labels, d.series.demos, "demos"),
+      barChart("AI calls by day", d.labels, d.series.calls, "calls"), barChart("AI chats by day", d.labels, d.series.chats, "chats"),
+      barChart("Pitch emails by day", d.labels, d.series.emails, "emails")),
+    h("div", { class: "charts three" }, topList("Where visitors are", d.top.countries), topList("Browser", d.top.browsers), topList("Device", d.top.devices), topList("What they did", d.top.did)),
+    h("div", { class: "tabs", style: "margin-top:16px" }, tab("visits", "Visits", d.visits.length), tab("demos", "Demos", d.demos.length), tab("sent", "Emails sent", d.sent.length)),
+    lists[REC.tab](),
+  ];
+};
 
 // ---------------------------------------------------------------- overview
 

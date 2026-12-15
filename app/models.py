@@ -364,3 +364,23 @@ class Prospect(Base):
     queued_subject: Mapped[str] = mapped_column(String(200), default="")
     queued_html: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = _created()
+
+
+class Visit(Base):
+    """Someone opened a demo: when, from where, on what."""
+    __tablename__ = "visits"
+    id: Mapped[int] = _id()
+    company_id: Mapped[int] = _company()
+    kind: Mapped[str] = mapped_column(String(12))                    # dashboard | page | chat | call
+    visitor: Mapped[str] = mapped_column(String(32), index=True)     # the same browser on the same connection
+    ip: Mapped[str] = mapped_column(String(60), default="")
+    country: Mapped[str] = mapped_column(String(60), default="")
+    city: Mapped[str] = mapped_column(String(80), default="")
+    browser: Mapped[str] = mapped_column(String(30), default="")
+    system: Mapped[str] = mapped_column(String(20), default="")
+    device: Mapped[str] = mapped_column(String(12), default="")
+    language: Mapped[str] = mapped_column(String(12), default="")
+    referrer: Mapped[str] = mapped_column(String(300), default="")
+    hits: Mapped[int] = mapped_column(Integer, default=1)
+    last_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = _created()

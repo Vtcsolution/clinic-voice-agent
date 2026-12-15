@@ -261,3 +261,46 @@ def test_the_dashboard_has_the_rest_of_the_buttons(admin):
     js = admin.get("/static/app.js").text
     for words in ("New email campaign", "Send receipt", "deposit_percent", "alert_on", "Notification.requestPermission"):
         assert words in js
+
+
+def test_demo_visits_are_recorded_and_the_admin_dashboard_shows_them(admin):
+    from app import visits
+    from app.main import app
+    from starlette.testclient import TestClient
+
+    chrome = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+    phone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1"
+    assert (visits.browser(chrome), visits.system(chrome), visits.device(chrome)) == ("Chrome", "Windows", "Computer")
+    assert (visits.browser(phone), visits.system(phone), visits.device(phone)) == ("Safari", "iPhone", "Phone")
+    assert visits.public_ip("8.8.8.8") and not visits.public_ip("192.168.1.4") and not visits.public_ip("testclient")
+
+    out = make_company(admin, "Marina Smile", "clinic", email="dr@marinasmile.test")
+    slug = next(c["slug"] for c in admin.get("/admin/companies").json()["companies"] if c["id"] == out["id"])
+    admin.get(f"/api/public/business/{slug}")                                   # the admin looking: not a visit
+    assert admin.get("/admin/records").json()["totals"]["visits"] == 0
+
+    guest = TestClient(app, base_url="https://testserver", headers={"User-Agent": chrome, "Accept-Language": "en-GB,en;q=0.9"})
+    assert guest.get(out["link"].replace("https://crm.test", ""), follow_redirects=False).status_code == 303
+    guest.get(f"/api/public/business/{slug}")
+    guest.get(f"/api/public/business/{slug}")                                   # again within half an hour: the same visit
+    mobile = TestClient(app, base_url="https://testserver", headers={"User-Agent": phone})
+    mobile.get(f"/api/public/business/{slug}")
+    bot = TestClient(app, base_url="https://testserver", headers={"User-Agent": "WhatsApp/2.23 preview"})
+    bot.get(f"/api/public/business/{slug}")
+    real = make_company(admin, "Real Co", "salon", demo=False, email="own@real.test")
+    real_slug = next(c["slug"] for c in admin.get("/admin/companies").json()["companies"] if c["id"] == real["id"])
+    guest.get(f"/api/public/business/{real_slug}")                              # a real company's page is not tracked
+
+    d = admin.get("/admin/records?days=7").json()
+    assert d["totals"]["visits"] == 3 and d["totals"]["visitors"] == 2 and d["totals"]["demos_opened"] == 1 and d["totals"]["companies"] == 1
+    assert len(d["labels"]) == 7 and d["series"]["visits"][-1] == 3 and sum(d["series"]["demos"]) == 1
+    page = next(v for v in d["visits"] if v["kind"] == "page" and v["device"] == "Computer")
+    assert page["hits"] == 2 and page["browser"] == "Chrome" and page["system"] == "Windows" and page["language"] == "en-GB"
+    assert page["company"] == "Marina Smile" and page["email"] == "dr@marinasmile.test"
+    assert {v["kind"] for v in d["visits"]} == {"dashboard", "page"}
+    assert {"label": "Chrome", "count": 2} in d["top"]["browsers"] and {"label": "Phone, iPhone", "count": 1} in d["top"]["devices"]
+    row = next(x for x in d["demos"] if x["name"] == "Marina Smile")
+    assert row["visits"] == 3 and row["email"] == "dr@marinasmile.test" and row["told"] == []
+    assert guest.get("/admin/records").status_code == 403                       # only the platform admin
+    js = admin.get("/static/app.js").text
+    assert "PAGES.records = " in js and "barChart" in js and "@keyframes rise" in admin.get("/static/ui.css").text

@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import automation, chat, demo, leads, panels, voice
+from .. import automation, chat, demo, leads, panels, visits, voice
 from ..config import settings
 from ..deps import COOKIE, Limiter, client_ip, db_session
 from ..models import Appointment, Company, Contact, Conversation, Item, Message, Prospect, User
@@ -91,8 +91,9 @@ def _company(db: Session, slug: str) -> Company:
 
 
 @router.get("/api/public/business/{slug}")
-def business(slug: str, db: Session = Depends(db_session)) -> dict:
+def business(slug: str, request: Request, db: Session = Depends(db_session)) -> dict:
     c = _company(db, slug)
+    visits.record(db, request, c, "page")
     n = niche(c.niche)
     return {"name": c.name, "niche": n.key, "niche_label": n.label, "agent": c.agent_name, "city": c.city, "hours": hours_said(c),
             "name_check": n.name_check, "booking": n.booking, "item": n.item, "demo_lines": n.demo_lines, "is_demo": c.is_demo, "chat_key": c.chat_key,
@@ -152,6 +153,7 @@ def chat_send(key: str, body: SayIn, request: Request, db: Session = Depends(db_
     if not chat_limit.ok(f"{body.visitor}|{client_ip(request)}"):
         raise HTTPException(status_code=429, detail="Please slow down a little.")
     conv = chat.conversation(db, c, "web", body.visitor, "")
+    visits.record(db, request, c, "chat")
     chat.add(db, conv, "customer", body.text.strip())
     automation.respond(db, c, conv)
     return {"messages": _messages(db, c, body.visitor, body.after), "ai_on": conv.ai_on}

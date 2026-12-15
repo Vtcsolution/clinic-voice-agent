@@ -258,6 +258,14 @@ def clear_connection(key: str, me: Me = Depends(platform_admin), db: Session = D
     return {"ok": True}
 
 
+@router.get("/records")
+def records(days: int = 30, me: Me = Depends(platform_admin), db: Session = Depends(db_session)) -> dict:
+    """The admin's dashboard: demos, who opened them and from where, what was sent, and usage by day."""
+    from .. import visits
+
+    return visits.dashboard(db, days)
+
+
 @router.get("/start")
 def start(me: Me = Depends(platform_admin), db: Session = Depends(db_session)) -> dict:
     """The Start here page: what is done and what is next."""

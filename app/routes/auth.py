@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from .. import panels
 from ..config import settings
 from ..deps import AS_COMPANY, COOKIE, Limiter, Me, client_ip, current, db_session, no_cross_site
-from ..models import LoginSession, MagicLink, User
+from ..models import Company, LoginSession, MagicLink, User
 from ..niches import niche
 from ..security import SESSION_DAYS, aware, check_password, hash_password, new_token, session_expiry, token_id
 
@@ -57,7 +57,7 @@ def logout(request: Request, response: Response, db: Session = Depends(db_sessio
 
 
 @router.get("/go/{token}")
-def magic(token: str, db: Session = Depends(db_session)):
+def magic(token: str, request: Request, db: Session = Depends(db_session)):
     """A demo link or an invite: signs the person in and opens their dashboard."""
     link = db.get(MagicLink, token_id(token))
     if link is None or aware(link.expires_at) < datetime.now(timezone.utc):
@@ -67,6 +67,10 @@ def magic(token: str, db: Session = Depends(db_session)):
         return RedirectResponse("/login?expired=1", status_code=303)
     link.opened += 1
     link.last_opened_at = datetime.now(timezone.utc)
+    if link.purpose == "demo" and user.company_id:
+        from .. import visits
+
+        visits.record(db, request, db.get(Company, user.company_id), "dashboard")
     page = RedirectResponse("/app#welcome" if link.opened == 1 else "/app", status_code=303)
     start_session(db, page, user)
     return page
