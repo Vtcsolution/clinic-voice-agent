@@ -194,6 +194,7 @@ class Appointment(Base):
     reminder_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     end_day: Mapped[date | None] = mapped_column(Date, nullable=True)   # a rental: the day the car comes back
     deposit_status: Mapped[str] = mapped_column(String(12), default="")  # '' | requested | paid
+    approval: Mapped[str] = mapped_column(String(12), default="")        # '' | waiting | confirmed | declined (the owner's OK)
     review_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)   # ask how it went
     recall_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)   # invite them back
     created_at: Mapped[datetime] = _created()
@@ -351,4 +352,9 @@ class Prospect(Base):
     company_id: Mapped[int | None] = mapped_column(ForeignKey("companies.id", ondelete="SET NULL"), nullable=True)   # its demo
     demo_link: Mapped[str] = mapped_column(String(300), default="")
     emailed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    email_opens: Mapped[int] = mapped_column(Integer, default=0)
+    email_opened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    send_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)   # a pitch waiting for its best time
+    queued_subject: Mapped[str] = mapped_column(String(200), default="")
+    queued_html: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = _created()

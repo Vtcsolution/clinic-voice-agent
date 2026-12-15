@@ -68,3 +68,19 @@ def decrypt(value: str) -> str:
         return _fernet().decrypt(value.encode()).decode()
     except (InvalidToken, ValueError):
         return ""
+
+
+def sign(text: str) -> str:
+    """A short signature for a public link (a receipt, an email picture): nobody can guess the next one."""
+    return hmac.new(settings().secret_key.encode(), text.encode(), hashlib.sha256).hexdigest()[:20]
+
+
+def signed(kind: str, row_id: int) -> str:
+    return f"{row_id}-{sign(f'{kind}:{row_id}')}"
+
+
+def unsign(kind: str, ref: str) -> int | None:
+    head, _, sig = (ref or "").partition("-")
+    if not head.isdigit() or not hmac.compare_digest(sig, sign(f"{kind}:{head}")):
+        return None
+    return int(head)

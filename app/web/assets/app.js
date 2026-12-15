@@ -264,6 +264,8 @@ async function counts() {
 
 async function load() {
   S.me = await api("/auth/me");
+  BELL.heard = null;
+  BELL.items = [];
   drawShell();
 }
 
@@ -311,8 +313,14 @@ PAGES.overview = async (v) => {
       h("li", {}, "Come back here: the call or chat is in ", h("a", { href: "#calls" }, "AI calls"), " or ", h("a", { href: "#inbox" }, "Inbox"),
         `, the person in `, h("a", { href: "#contacts" }, w.contacts), ", and the booking in ", h("a", { href: "#calendar" }, w.bookings), "."),
       h("li", {}, "Every lead is marked hot, follow up or cold, with the next step as a follow-up."))) : null;
+  const asked = o.waiting || [];
+  const waiting = asked.length ? h("section", { class: "panel waiting" },
+    h("h2", {}, `Waiting for your OK (${asked.length})`),
+    h("p", { class: "soft small", style: "margin:0 0 6px" }, `${S.me.company.agent_name} took these and told each customer the team will check and confirm. Press one button: ${S.me.company.agent_name} sends your answer.`),
+    ...asked.map(waitRow)) : null;
   v.body = [
     welcome,
+    waiting,
     setupPanel(o.setup || []),
     h("div", { class: "stats" },
       tile(st.new_week, `New ${w.contacts.toLowerCase()} this week`), tile(st.hot, "Hot right now"),
@@ -367,7 +375,8 @@ function setupPanel(steps) {
 function bookingRow(b) {
   return h("div", { class: `item ${b.contact_id ? "link" : ""}`, onclick: () => b.contact_id && (location.hash = `#contact/${b.contact_id}`) },
     h("span", { class: "when" }, b.time_said),
-    h("div", { class: "grow" }, h("div", { class: "t" }, b.name || "Someone", b.status !== "booked" ? pill(b.status.replace("_", " "), b.status) : null),
+    h("div", { class: "grow" }, h("div", { class: "t" }, b.name || "Someone", b.status !== "booked" ? pill(b.status.replace("_", " "), b.status) : null,
+      b.approval === "waiting" && b.status === "booked" ? pill("Waiting for your OK", "follow_up") : null),
       h("div", { class: "s" }, [b.what, b.with].filter(Boolean).join(" with ")), h("div", { class: "m" }, `${b.phone}  ${b.source !== "manual" ? "booked by AI " + b.source : ""}`)));
 }
 
@@ -648,12 +657,33 @@ PAGES.calendar = async (v, start = "") => {
       h("b", {}, `${b.end_day ? "Rental" : b.time_said}  ${b.name}`), h("span", {}, [b.what, b.with].filter(Boolean).join(" with ")))))))];
 };
 
+const TOLD = { whatsapp: "sent on WhatsApp", chat: "written in their website chat. If they have left the page, call them", task: "not sent (no WhatsApp, no chat), so it is a follow-up for you" };
+const answerRequest = (b, yes) => act(async () => {
+  const r = await api(`/api/bookings/${b.id}/approve/${yes ? "yes" : "no"}`, "POST");
+  if ($("dialog").open) $("dialog").close();
+  flash(`${yes ? "Confirmed" : "Marked not available"}. The answer was ${TOLD[r.told] || "saved"}.`);
+});
+
+function waitRow(b) {
+  return h("div", { class: "item" },
+    h("div", { class: "grow link", onclick: () => b.contact_id && (location.hash = `#contact/${b.contact_id}`) },
+      h("div", { class: "t" }, b.name || "Someone", " ", pill(`asked by AI ${b.source}`)),
+      h("div", { class: "s" }, [b.what, b.with].filter(Boolean).join(" with ")),
+      h("div", { class: "m" }, `${b.day_said} at ${b.time_said}  ${b.phone}`)),
+    h("div", { class: "row-btns" }, btn("Confirmed", () => answerRequest(b, true), "primary"), btn("Not available", () => answerRequest(b, false), "danger")));
+}
+
 function bookingActions(b) {
   const go = (to, words) => act(async () => { await api(`/api/bookings/${b.id}/${to}`, "POST"); $("dialog").close(); }, words);
   dialog(`${b.name}, ${b.day_said} at ${b.time_said}`, [
     h("p", { class: "soft", style: "margin:0" }, [b.what, b.with].filter(Boolean).join(" with "), h("br"), b.phone, "  ", pill(b.status.replace("_", " "), b.status),
-      b.deposit ? pill(b.deposit === "paid" ? "Deposit paid" : "Deposit asked", b.deposit === "paid" ? "ok" : "follow_up") : null),
+      b.deposit ? pill(b.deposit === "paid" ? "Deposit paid" : "Deposit asked", b.deposit === "paid" ? "ok" : "follow_up") : null,
+      b.approval === "waiting" && b.status === "booked" ? pill("Waiting for your OK", "follow_up") : null),
+    b.approval === "waiting" && b.status === "booked" ? h("div", { class: "row-btns", style: "justify-content:flex-start" },
+      btn("Confirmed", () => answerRequest(b, true), "primary"), btn("Not available", () => answerRequest(b, false), "danger"),
+      h("small", { class: "muted" }, `${S.me.company.agent_name} tells the customer your answer.`)) : null,
     h("div", { class: "row-btns", style: "justify-content:flex-start" },
+      b.receipt ? h("a", { class: "btn", href: b.receipt, target: "_blank", rel: "noopener" }, b.deposit === "paid" ? "Receipt" : "Summary to print") : null,
       b.contact_id ? h("a", { class: "btn", href: `#contact/${b.contact_id}`, onclick: () => $("dialog").close() }, "Open contact") : null,
       b.phone ? h("a", { class: "btn", href: waLink(b.phone), target: "_blank" }, "WhatsApp") : null,
       btn("Mark done", () => go("done", "Marked done."), ""), btn("No-show", () => go("no_show", "Marked no-show.")),
@@ -1221,6 +1251,10 @@ PAGES.automation = async (v) => {
     panel("6. Deposits and payments", [
       field("Your payment link", input("payment_link", a.payment_link, { placeholder: "https://..." }),
         "A link from your payment provider. The AI agents send it when a customer asks to pay or a deposit is needed. Mark a deposit paid on the booking.")]),
+    panel("Confirm before it is booked", [
+      on("confirm_first", `Every ${w.booking.toLowerCase()} the AI takes is only a request. It waits on the Overview for your Confirmed or Not available, and the AI never promises a date.`, a.confirm_first),
+      field("Message when you press Confirmed", text("confirm_text", a.confirm_text), "Words filled in: {name} {what} {day} {time}. Your payment link is added when one is set."),
+      field("Message when you press Not available", text("decline_text", a.decline_text))]),
     panel("7. Weekly report", [on("report_on", "Email the owners the results every Monday morning", a.report_on),
       d.mail ? null : h("small", { class: "muted" }, "Email sending is not set up on the server yet.")]),
     owner ? h("div", { class: "row-btns" }, h("button", { type: "submit", class: "btn primary" }, "Save automations")) : null);
@@ -1230,8 +1264,8 @@ PAGES.automation = async (v) => {
     const followups = steps.map((_, i) => ({ hours: Number(val[`s_hours_${i}`] || 0), text: (val[`s_text_${i}`] || "").trim(), template: (val[`s_template_${i}`] || "").trim() }))
       .filter((s) => s.hours >= 1 && s.text.length > 1);
     const body = { followups };
-    for (const k of ["lead_reply_on", "lead_call", "missed_on", "followups_on", "review_on", "recall_on", "report_on"]) body[k] = !!val[k];
-    for (const k of ["lead_text", "lead_template", "missed_text", "missed_template", "review_text", "review_template", "review_url", "recall_text", "recall_template", "payment_link"]) body[k] = (val[k] || "").trim();
+    for (const k of ["lead_reply_on", "lead_call", "missed_on", "followups_on", "review_on", "recall_on", "report_on", "confirm_first"]) body[k] = !!val[k];
+    for (const k of ["lead_text", "lead_template", "missed_text", "missed_template", "review_text", "review_template", "review_url", "recall_text", "recall_template", "payment_link", "confirm_text", "decline_text"]) body[k] = (val[k] || "").trim();
     await act(() => api("/api/automation", "PUT", body), "Saved.");
   };
   v.body = [form];
@@ -1306,7 +1340,8 @@ PAGES.find = async (v) => {
   const rows = d.prospects.map((p) => h("tr", {},
     h("td", {}, h("b", {}, p.name), " ", pill(...STEP[p.status]), h("div", { class: "muted small" }, [p.niche, p.city, p.source.join(" + ")].filter(Boolean).join("  ")),
       p.website ? h("a", { class: "small", href: p.website, target: "_blank", rel: "noopener" }, p.website.replace("https://", "")) : null),
-    h("td", { class: "small" }, p.phone || "", p.email ? h("div", {}, p.email) : null, p.reviews ? h("div", { class: "muted" }, `${p.rating} / 5, ${p.reviews} reviews`) : null),
+    h("td", { class: "small" }, p.phone || "", p.email ? h("div", {}, p.email) : null,
+      p.emailed_at ? h("div", {}, p.opens ? pill(`Email opened ${p.opens}x`, "ok") : pill("Email not opened yet")) : p.send_at ? h("div", {}, pill(`Email goes ${when(p.send_at)}`, "follow_up")) : null, p.reviews ? h("div", { class: "muted" }, `${p.rating} / 5, ${p.reviews} reviews`) : null),
     h("td", {}, h("div", { class: "row-btns", style: "justify-content:flex-start" }, site(p))),
     h("td", { class: "small soft" }, p.company_id ? `Opened ${p.opened ?? 0}x, ${p.calls ?? 0} calls, ${p.chats ?? 0} chats` : ""),
     h("td", {}, h("div", { class: "row-btns" },
@@ -1352,12 +1387,75 @@ async function pitchDialog(p) {
       d.prospect.email && !sent ? btn("Send by email", () => act(async () => {
         await api(`/admin/prospects/${p.id}/email`, "POST", { text: text.value }); $("dialog").close();
       }, `Emailed ${d.prospect.email}.`)) : null,
+      d.prospect.email && !sent && !d.prospect.send_at ? btn("Send at the best time", () => act(async () => {
+        const r = await api(`/admin/prospects/${p.id}/email`, "POST", { text: text.value, when: "best" }); $("dialog").close();
+        flash(`It goes by itself ${when(r.send_at)}.`);
+      })) : null,
+      d.prospect.send_at && !sent ? btn("Do not send it", () => act(async () => {
+        await api(`/admin/prospects/${p.id}/email`, "POST", { when: "cancel" }); $("dialog").close();
+      }, "Taken out of the line.")) : null,
       btn("Copy message", () => copy(text.value, "Message copied.")),
       btn("Mark pitched", () => act(async () => { await api(`/admin/prospects/${p.id}/status`, "POST", { status: "pitched" }); $("dialog").close(); }, "Marked."))),
-    h("small", { class: "muted" }, sent ? `Emailed ${when(sent)}. One email each.` : !d.prospect.email ? "No email found for them. WhatsApp or the phone." : d.mail === false ? "Email sending is not set up on the server." : ""),
+    h("small", { class: "muted" }, sent ? `Emailed ${when(sent)}. ${d.prospect.opens ? `Opened ${d.prospect.opens}x, last ${when(d.prospect.opened_at)}.` : "Not opened yet."} One email each.`
+      : d.prospect.send_at ? `Waiting to go ${when(d.prospect.send_at)} (best time: Tuesday to Thursday, 10 AM UAE).` : !d.prospect.email ? "No email found for them. WhatsApp or the phone." : d.mail === false ? "Email sending is not set up on the server." : ""),
   ], null);
   render();
 }
+
+// ---------------------------------------------------------------- the bell
+
+const BELL = { heard: null, items: [], ctx: null };
+const bellKey = () => `bell:${S.me.company.id}`;
+function ring() {
+  $("bell").classList.remove("ringing"); void $("bell").offsetWidth; $("bell").classList.add("ringing");
+  try {
+    const ctx = BELL.ctx || (BELL.ctx = new (window.AudioContext || window.webkitAudioContext)());
+    ctx.resume();
+    [880, 1175].forEach((f, i) => {
+      const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime + i * 0.18;
+      o.type = "sine"; o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.25, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+      o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + 0.55);
+    });
+  } catch { /* no sound before the first click on the page: the red number still shows */ }
+}
+function drawBell() {
+  const seen = Number(localStorage.getItem(bellKey()) || 0);
+  const n = BELL.items.filter((x) => x.id > seen).length;
+  $("bell-n").textContent = n > 9 ? "9+" : n; $("bell-n").hidden = !n;
+  $("notices").replaceChildren(h("h3", {}, "New from your AI agents and customers"),
+    ...(BELL.items.length ? BELL.items.map((a) => h("div", { class: `item ${a.contact_id ? "link" : ""} ${a.id > seen ? "fresh" : ""}`,
+      onclick: () => { $("notices").hidden = true; if (a.contact_id) location.hash = `#contact/${a.contact_id}`; } },
+    h("span", { class: "dot" }, icon(KIND_ICON[a.kind] || "note")),
+    h("div", { class: "grow" }, h("div", { class: "t" }, a.contact || "Someone"), h("div", { class: "s" }, a.text)),
+    h("span", { class: "m nowrap" }, ago(a.at)))) : [h("div", { class: "blank" }, "Nothing new yet.")]));
+}
+async function checkBell() {
+  $("bellbox").hidden = !S.me?.company;
+  if (!S.me?.company) { BELL.heard = null; return; }
+  try {
+    const d = await api("/api/notices");
+    BELL.items = d.items;
+    if (localStorage.getItem(bellKey()) === null) localStorage.setItem(bellKey(), d.last);   // the first visit: old news does not ring
+    if (BELL.heard !== null && d.last > BELL.heard) {
+      ring();
+      if (["", "#overview"].includes(location.hash) && !$("dialog").open) render();
+    }
+    BELL.heard = d.last;
+    if ($("notices").hidden) drawBell();
+  } catch { /* the bell can wait */ }
+}
+$("bell-icon").replaceChildren(icon("bell"));
+$("bell").addEventListener("click", (e) => {
+  e.stopPropagation();
+  const box = $("notices");
+  drawBell();
+  box.hidden = !box.hidden;
+  $("bell").setAttribute("aria-expanded", String(!box.hidden));
+  if (!box.hidden && BELL.items.length) { localStorage.setItem(bellKey(), BELL.items[0].id); $("bell-n").hidden = true; }
+});
+document.addEventListener("click", (e) => { if (!e.target.closest("#bellbox")) $("notices").hidden = true; });
+setInterval(checkBell, 15000);
 
 // ---------------------------------------------------------------- start
 
@@ -1371,6 +1469,7 @@ window.addEventListener("hashchange", render);
 try {
   await load();
   await render();
+  checkBell();
 } catch (e) {
   $("page").replaceChildren(h("div", { class: "blank" }, e.message));
 }

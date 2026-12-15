@@ -19,7 +19,7 @@ def due_reminders(db, company: Company) -> list[Appointment]:  # noqa: ANN001
     """Bookings starting within the next day that nobody has reminded yet (and not in the past)."""
     clock = schedule.now(company)
     rows = db.scalars(select(Appointment).where(
-        Appointment.company_id == company.id, Appointment.status == "booked", Appointment.reminder_status == "",
+        Appointment.company_id == company.id, Appointment.status == "booked", Appointment.reminder_status == "", Appointment.approval != "waiting",
         Appointment.day.between(clock.date(), (clock + REMIND_BEFORE).date())))
     out = []
     for a in rows:
@@ -85,6 +85,14 @@ def read_mailboxes() -> int:
     return made
 
 
+def send_queued_emails() -> int:
+    """Pitches that were set to go at the best time."""
+    from . import prospects
+
+    with session() as db:
+        return prospects.send_due(db)
+
+
 def weekly_reports() -> int:
     from . import reports
 
@@ -95,7 +103,7 @@ def weekly_reports() -> int:
 async def forever() -> None:
     tick = 0
     while True:
-        for every, job in ((1, send_reminders), (1, run_automations), (2, read_mailboxes), (10, weekly_reports)):
+        for every, job in ((1, send_reminders), (1, run_automations), (2, read_mailboxes), (5, send_queued_emails), (10, weekly_reports)):
             if tick % every:
                 continue
             try:

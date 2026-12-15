@@ -23,6 +23,7 @@ def out(p: Prospect, used: dict | None = None) -> dict:
             "whatsapp": p.whatsapp, "email": p.email, "website": p.website, "address": p.address, "rating": p.rating, "reviews": p.reviews,
             "source": [prospects.SOURCES.get(s, s) for s in p.source.split(",") if s], "scanned": p.scanned, "has_chat": p.has_chat,
             "has_booking": p.has_booking, "site_note": p.site_note, "status": p.status, "company_id": p.company_id, "emailed_at": iso(p.emailed_at),
+            "opens": p.email_opens or 0, "opened_at": iso(p.email_opened_at), "send_at": iso(p.send_at),
             "angle": prospects.angle(p), "created_at": iso(p.created_at), **(used or {})}
 
 
@@ -163,6 +164,7 @@ def get_pitch(prospect_id: int, me: Me = Depends(platform_admin), db: Session = 
 class EmailIn(BaseModel):
     text: str = Field(default="", max_length=4000)
     subject: str = Field(default="", max_length=200)
+    when: str = Field(default="now", max_length=8)   # now | best | cancel
 
 
 @router.post("/{prospect_id}/email")
@@ -172,6 +174,9 @@ def send_email(prospect_id: int, body: EmailIn, me: Me = Depends(platform_admin)
         raise HTTPException(status_code=409, detail="No email is known for this business. Use WhatsApp or the phone.")
     if p.emailed_at:
         raise HTTPException(status_code=409, detail="This business was already emailed. One email each.")
+    if body.when == "cancel":
+        p.send_at, p.queued_html = None, ""
+        return {"ok": True, "send_at": None}
     if not reports.mail_ready():
         raise HTTPException(status_code=409, detail="Email sending is not set up on the server (SMTP in .env).")
     c = db.get(Company, p.company_id) if p.company_id else None
@@ -179,8 +184,13 @@ def send_email(prospect_id: int, body: EmailIn, me: Me = Depends(platform_admin)
     made = prospects.pitch(p, page, p.demo_link if c else "")
     html = made["html"] if not body.text.strip() else "".join(
         f"<p style=\"font:15px/1.6 Arial,sans-serif;color:#12262b;margin:0 0 14px\">{prospects._esc(x)}</p>" for x in body.text.split("\n\n") if x.strip())
+    html, subject = prospects.tracked(html, p), body.subject.strip() or made["subject"]
+    if body.when == "best":
+        p.send_at, p.queued_subject, p.queued_html = prospects.best_time(), subject[:200], html
+        return {"ok": True, "send_at": iso(p.send_at)}
+    p.send_at = None
     try:
-        reports.send_mail([p.email], body.subject.strip() or made["subject"], html)
+        reports.send_mail([p.email], subject, html)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"The email was not sent: {str(exc)[:120]}") from exc
     p.emailed_at = datetime.now(timezone.utc)

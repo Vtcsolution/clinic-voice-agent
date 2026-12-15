@@ -11,6 +11,12 @@ from sqlalchemy.engine import Engine
 ADDED: list[tuple[str, str, str]] = [
     ("companies", "brief", "TEXT DEFAULT ''"),
     ("companies", "panels", "JSON"),
+    ("appointments", "approval", "VARCHAR(12) DEFAULT ''"),
+    ("prospects", "email_opens", "INTEGER DEFAULT 0"),
+    ("prospects", "email_opened_at", "TIMESTAMP WITH TIME ZONE"),
+    ("prospects", "send_at", "TIMESTAMP WITH TIME ZONE"),
+    ("prospects", "queued_subject", "VARCHAR(200) DEFAULT ''"),
+    ("prospects", "queued_html", "TEXT DEFAULT ''"),
 ]
 
 

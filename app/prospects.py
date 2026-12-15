@@ -9,6 +9,7 @@ with billing). Keys are typed on the Find businesses page and kept encrypted; a 
 import logging
 import os
 import re
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, urlparse
 
 import httpx
@@ -19,7 +20,7 @@ from . import crm
 from .config import settings
 from .models import Prospect, Setting
 from .niches import niche
-from .security import decrypt, encrypt
+from .security import decrypt, encrypt, signed
 
 log = logging.getLogger("prospects")
 AGENT = "business-finder/1.0"
@@ -324,3 +325,45 @@ def pitch(p: Prospect, page: str = "", link: str = "") -> dict:
 def _esc(text: str) -> str:
     out = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     return re.sub(r"(https://[^\s<]+)", r'<a href="\1">\1</a>', out)
+
+
+# ------------------------------------------------------------------ email: was it opened, and the best time to send
+
+UAE = timezone(timedelta(hours=4))
+BEST_DAYS, BEST_HOUR = (1, 2, 3), 10     # Tuesday to Thursday, 10 in the morning: when a business owner reads email
+
+
+def best_time(now: datetime | None = None) -> datetime:
+    """The next Tuesday, Wednesday or Thursday at 10 AM, UAE time."""
+    here = (now or datetime.now(timezone.utc)).astimezone(UAE)
+    at = here.replace(hour=BEST_HOUR, minute=0, second=0, microsecond=0)
+    while at <= here or at.weekday() not in BEST_DAYS:
+        at += timedelta(days=1)
+    return at.astimezone(timezone.utc)
+
+
+def tracked(html: str, p: Prospect) -> str:
+    """The email with a tiny picture at the end: when it loads, the email was opened."""
+    return html + f'<img src="{settings().public_base_url}/o/{signed("open", p.id)}.gif" width="1" height="1" alt="" style="display:none">'
+
+
+def send_due(db: Session, limit: int = 20) -> int:
+    """Send the pitches whose time has come. One that fails is taken out of the line, so it is not tried for ever."""
+    from . import reports
+
+    now, sent = datetime.now(timezone.utc), 0
+    for p in db.scalars(select(Prospect).where(Prospect.send_at.is_not(None), Prospect.send_at <= now).limit(limit)):
+        p.send_at = None
+        if p.emailed_at or not p.email or not p.queued_html:
+            continue
+        try:
+            if not reports.send_mail([p.email], p.queued_subject, p.queued_html):
+                continue
+        except Exception as exc:  # noqa: BLE001
+            log.warning("queued pitch to prospect %s was not sent: %s", p.id, exc)
+            continue
+        p.emailed_at, p.queued_html = now, ""
+        if p.status in {"new", "demo"}:
+            p.status = "pitched"
+        sent += 1
+    return sent

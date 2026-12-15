@@ -30,7 +30,13 @@
       <div id="bands"></div>
       <header class="bar">
         <div><h1 id="title"></h1><p id="sub"></p></div>
-        <div class="row-btns" id="actions"></div>
+        <div class="bar-right">
+          <div class="bellbox" id="bellbox" hidden>
+            <button type="button" class="bell" id="bell" aria-label="Notifications" aria-expanded="false"><span id="bell-icon"></span><i class="count" id="bell-n" hidden></i></button>
+            <div class="notices" id="notices" hidden></div>
+          </div>
+          <div class="row-btns" id="actions"></div>
+        </div>
       </header>
       <div id="page"><div class="blank">Loading...</div></div>
     </main>

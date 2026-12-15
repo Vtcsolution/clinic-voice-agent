@@ -1,6 +1,9 @@
 """Pages anyone can open: the landing page, sign-in, each business's page (talk to
 its call agent, chat with its chat agent), and the website chat bubble's endpoints."""
 
+import base64
+from datetime import datetime, timezone
+from html import escape
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -12,10 +15,10 @@ from sqlalchemy.orm import Session
 from .. import automation, chat, demo, leads, panels, voice
 from ..config import settings
 from ..deps import COOKIE, Limiter, client_ip, db_session
-from ..models import Appointment, Company, Contact, Conversation, Message, User
+from ..models import Appointment, Company, Contact, Conversation, Item, Message, Prospect, User
 from ..niches import NICHES, niche
 from ..schedule import hours_said
-from ..security import new_token
+from ..security import new_token, unsign
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 router = APIRouter()
@@ -325,3 +328,57 @@ def run_check(key: str, body: CheckIn, request: Request, db: Session = Depends(d
         except Exception:  # noqa: BLE001  the result is on the screen; the email is a copy
             pass
     return result
+
+
+# ------------------------------------------------------------------ was the email opened; a receipt to print
+
+GIF = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
+
+
+@router.get("/o/{ref}.gif")
+def email_opened(ref: str, db: Session = Depends(db_session)) -> Response:
+    """The tiny picture at the end of a pitch email. Mail apps that load pictures by themselves count too, so it is a hint, not proof."""
+    pid = unsign("open", ref)
+    p = db.get(Prospect, pid) if pid else None
+    if p is not None and p.emailed_at:
+        p.email_opens = (p.email_opens or 0) + 1
+        p.email_opened_at = datetime.now(timezone.utc)
+    return Response(content=GIF, media_type="image/gif", headers={"Cache-Control": "no-store"})
+
+
+@router.get("/r/{ref}")
+def receipt(ref: str, db: Session = Depends(db_session)) -> HTMLResponse:
+    from ..schedule import day_said, parse_time, said
+
+    aid = unsign("receipt", ref)
+    a = db.get(Appointment, aid) if aid else None
+    if a is None:
+        raise HTTPException(status_code=404, detail="Not found.")
+    c = db.get(Company, a.company_id)
+    who = db.get(Contact, a.contact_id) if a.contact_id else None
+    item = db.get(Item, a.item_id) if a.item_id else None
+    t = parse_time(a.time)
+    paid = a.deposit_status == "paid"
+    title = "Receipt" if paid else "Booking summary"
+    state = {"cancelled": "Cancelled", "done": "Completed", "no_show": "Did not come"}.get(a.status) or (
+        "Waiting for confirmation" if a.approval == "waiting" else "Confirmed")
+    when = f"{day_said(a.day)}" + (f" to {day_said(a.end_day)}" if a.end_day else f" at {said(t) if t else a.time}")
+    rows = [("Customer", who.name if who else ""), ("Phone", who.phone if who else ""), (niche(c.niche).booking, a.what), ("When", when),
+            ("With", "" if a.resource.startswith("car:") else a.resource),
+            ("Price", f"{c.currency} {item.price:,} {item.price_note or ''}".strip() if item and item.price else ""),
+            ("Deposit", {"paid": "Paid", "requested": "Requested, not paid yet"}.get(a.deposit_status, "")), ("Status", state)]
+    body = "".join(f"<tr><th>{escape(k)}</th><td>{escape(str(v))}</td></tr>" for k, v in rows if v)
+    foot = " | ".join(escape(x) for x in (c.address, c.phone, c.website) if x)
+    return HTMLResponse(f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex"><title>{title} {a.id:05d} - {escape(c.name)}</title>
+<style>body{{font:15px/1.6 Arial,sans-serif;color:#12262b;background:#f3f6f7;margin:0;padding:24px}}
+.sheet{{max-width:560px;margin:0 auto;background:#fff;border:1px solid #dde5e8;border-radius:12px;padding:28px}}
+h1{{font-size:20px;margin:0}}.top{{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;border-bottom:2px solid #12262b;padding-bottom:14px}}
+.no{{text-align:right;color:#5b6f76;font-size:13px}}.no b{{display:block;color:#12262b;font-size:16px}}
+table{{width:100%;border-collapse:collapse;margin:14px 0}}th,td{{text-align:left;padding:9px 0;border-bottom:1px solid #e8eef0;vertical-align:top}}
+th{{width:36%;color:#5b6f76;font-weight:500}}.foot{{color:#5b6f76;font-size:13px}}button{{font:inherit;padding:9px 18px;border-radius:8px;border:0;background:#12262b;color:#fff;cursor:pointer}}
+@media print{{body{{background:#fff;padding:0}}.sheet{{border:0}}button{{display:none}}}}</style></head>
+<body><div class="sheet"><div class="top"><div><h1>{escape(c.name)}</h1><span class="foot">{escape(c.city or '')}</span></div>
+<div class="no">{title}<b>No. {a.id:05d}</b>{a.created_at.strftime('%d %b %Y')}</div></div>
+<table>{body}</table><p class="foot">{foot}</p><button type="button" onclick="print()">Print or save as PDF</button></div></body></html>""",
+                        headers={"Cache-Control": "no-store"})

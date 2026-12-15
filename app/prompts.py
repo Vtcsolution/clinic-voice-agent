@@ -7,7 +7,7 @@ The chat agent gets the same words with the values already filled in.
 
 from .models import Company
 from .niches import Niche, niche
-from .schedule import hours_said, resources
+from .schedule import confirm_first, hours_said, resources
 
 
 COMMON = """You are {agent_name}. You answer for {business_name}, a {business} in the UAE.
@@ -83,6 +83,8 @@ def facts(company: Company) -> str:
         f"- Hours: {hours_said(company)}.",
         f"- {n.resources}: {', '.join(people)}." if people else "",
         f"- Prices are in {company.currency}.",
+        (f"- Every {n.booking.lower()} you take is a request until the team confirms it. Never say a day, a time or a {n.item.lower()} is available, "
+         "booked or confirmed. Take the details, then say: \"I'll check availability with our team and confirm shortly.\"") if confirm_first(company) else "",
     ]
     if company.knowledge.strip():
         lines.append("- More facts and answers:\n" + "\n".join("  " + x for x in company.knowledge.strip().splitlines() if x.strip()))

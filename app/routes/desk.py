@@ -86,7 +86,9 @@ def overview(me: Me = Depends(member), db: Session = Depends(db_session)) -> dic
     due = list(db.scalars(select(Task).where(Task.company_id == c.id, Task.status == "open").order_by(Task.due_at.is_(None), Task.due_at).limit(6)))
     recent = list(db.scalars(select(Activity).where(Activity.company_id == c.id).order_by(Activity.id.desc()).limit(12)))
     names = _names(db, [a.contact_id for a in todays] + [t.contact_id for t in due] + [a.contact_id for a in recent])
-    contacts = {x.id: x for x in db.scalars(select(Contact).where(Contact.id.in_([a.contact_id for a in todays if a.contact_id])))}
+    asked = list(db.scalars(select(Appointment).where(Appointment.company_id == c.id, Appointment.approval == "waiting", Appointment.status == "booked")
+                            .order_by(Appointment.day, Appointment.time).limit(20)))
+    contacts = {x.id: x for x in db.scalars(select(Contact).where(Contact.id.in_([a.contact_id for a in todays + asked if a.contact_id])))}
     return {
         "today_said": schedule.day_said(today),
         "stats": {
@@ -114,6 +116,7 @@ def overview(me: Me = Depends(member), db: Session = Depends(db_session)) -> dic
             {"key": "team", "done": (db.scalar(select(func.count()).select_from(User).where(User.company_id == c.id)) or 0) > 1},
         ],
         "today": [schedule.as_row(a, contacts.get(a.contact_id)) for a in todays],
+        "waiting": [schedule.as_row(a, contacts.get(a.contact_id)) for a in asked],
         "tasks": [task_out(t, names) for t in due],
         "activity": [{"kind": a.kind, "text": a.text, "contact_id": a.contact_id, "contact": names.get(a.contact_id or 0, ""), "at": iso(a.created_at)}
                      for a in recent],
@@ -873,6 +876,9 @@ class AutomationIn(BaseModel):
     recall_template: str = Field(default="", max_length=80)
     payment_link: str = Field(default="", max_length=300)
     report_on: bool = True
+    confirm_first: bool = False
+    confirm_text: str = Field(default=automation.DEFAULTS["confirm_text"], min_length=2, max_length=900)
+    decline_text: str = Field(default=automation.DEFAULTS["decline_text"], min_length=2, max_length=900)
 
 
 @router.get("/automation")
@@ -988,3 +994,30 @@ def set_deposit(booking_id: int, to: str, me: Me = Depends(member), db: Session 
     if to == "paid":
         crm.log(db, me.company.id, a.contact_id, "booking", f"Deposit paid for {a.what}.", me.user.id)
     return {"ok": True}
+
+
+@router.post("/bookings/{booking_id}/approve/{to}")
+def approve_booking(booking_id: int, to: str, me: Me = Depends(member), db: Session = Depends(db_session)) -> dict:
+    """The owner's answer to a request the AI took: the AI then tells the customer."""
+    if to not in {"yes", "no"}:
+        raise HTTPException(status_code=404, detail="Unknown step.")
+    a = _get(db, Appointment, booking_id, me.company)
+    if a.approval != "waiting" or a.status != "booked":
+        raise HTTPException(status_code=409, detail="This one is not waiting for an answer.")
+    return {"ok": True, "told": automation.answer_request(db, me.company, a, to == "yes", me.user.id)}
+
+
+# ------------------------------------------------------------------ the bell: what the AI and customers just did
+
+NOTICE_KINDS = ("created", "booking", "call", "chat", "whatsapp", "task")
+
+
+@router.get("/notices")
+def notices(after: int = 0, me: Me = Depends(member), db: Session = Depends(db_session)) -> dict:
+    """New things nobody on the team did themselves. after = the last one this browser has seen."""
+    rows = list(db.scalars(select(Activity).where(Activity.company_id == me.company.id, Activity.user_id.is_(None),
+                                                  Activity.kind.in_(NOTICE_KINDS)).order_by(Activity.id.desc()).limit(15)))
+    names = _names(db, [a.contact_id for a in rows])
+    return {"last": rows[0].id if rows else 0, "new": sum(1 for a in rows if a.id > after) if after else 0,
+            "items": [{"id": a.id, "kind": a.kind, "text": a.text, "contact_id": a.contact_id, "contact": names.get(a.contact_id or 0, ""),
+                       "at": iso(a.created_at)} for a in rows]}

@@ -253,3 +253,22 @@ h2.h, h3.h { font-size: 15px; margin: 18px 0 8px; }
 
 .checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 6px 14px; margin: 6px 0; }
 textarea { width: 100%; font: inherit; }
+
+/* the bell, and requests waiting for the owner */
+.bar-right { display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap; justify-content: flex-end; }
+.bellbox { position: relative; }
+.bell { position: relative; width: 40px; height: 40px; display: grid; place-items: center; border: 1px solid var(--line); background: var(--card); border-radius: 10px; cursor: pointer; color: var(--ink); }
+.bell:hover { border-color: var(--brand); color: var(--brand); }
+.bell svg { width: 20px; height: 20px; }
+.bell .count { position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--hot); color: #fff; font: 600 11px/18px Inter, sans-serif; font-style: normal; text-align: center; }
+.bell.ringing svg { animation: ring .7s ease 2; transform-origin: 50% 10%; }
+@keyframes ring { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(16deg); } 75% { transform: rotate(-16deg); } }
+.notices { position: absolute; right: 0; top: 46px; z-index: 30; width: min(360px, calc(100vw - 32px)); max-height: 70vh; overflow: auto; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 14px 40px rgba(15, 31, 43, .16); }
+.notices h3 { margin: 0; padding: 12px 14px; font-size: 14px; border-bottom: 1px solid var(--line); }
+.notices .item { padding: 10px 14px; }
+.notices .item.fresh { background: rgba(14, 111, 99, .07); }
+.panel.waiting { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(14, 111, 99, .10); margin-bottom: 16px; }
+.panel.waiting .item { align-items: center; flex-wrap: wrap; }
+@media (max-width: 640px) { .panel.waiting .item .row-btns { width: 100%; } .panel.waiting .item .row-btns .btn { flex: 1; } }
+@media (prefers-reduced-motion: reduce) { .bell.ringing svg { animation: none; } }
+.panel.waiting .grow.link { cursor: pointer; }

@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from . import crm
 from .models import Appointment, Company, Contact, Item
 from .niches import niche
+from .security import signed
 
 BOOK_AHEAD_DAYS = 60
 DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
@@ -233,7 +234,22 @@ def _row(a: Appointment, contact: Contact | None = None) -> dict:
             "minutes": a.minutes, "what": a.what, "with": "" if a.resource.startswith("car:") else a.resource, "status": a.status,
             "name": contact.name if contact else "", "phone": crm.phone_said(contact.phone) if contact else "",
             "contact_id": a.contact_id, "reminder_status": a.reminder_status, "source": a.source,
-            "end_day": a.end_day.isoformat() if a.end_day else None, "deposit": a.deposit_status}
+            "end_day": a.end_day.isoformat() if a.end_day else None, "deposit": a.deposit_status, "approval": a.approval or "",
+            "receipt": "/r/" + signed("receipt", a.id)}
+
+
+def confirm_first(company: Company) -> bool:
+    """Is a booking the AI takes only a request until the owner presses Confirmed?"""
+    return bool((company.automation or {}).get("confirm_first", niche(company.niche).confirm_first))
+
+
+ASK_FIRST = (" This is a request, NOT confirmed. Tell the customer: \"I'll check availability with our team and confirm shortly.\" "
+             "Never say it is booked, confirmed or available.")
+
+
+def _requested(db: Session, company: Company, contact: Contact) -> None:
+    keys = crm.stage_keys(company)
+    crm.advance(db, company, contact, "waiting" if "waiting" in keys else crm.booked_stage(company))
 
 
 def book(db: Session, company: Company, *, name: str, phone: str, day: str, time_text: str, what: str = "", resource: str = "",
@@ -261,9 +277,10 @@ def book(db: Session, company: Company, *, name: str, phone: str, day: str, time
         again = check_availability(db, company, d.isoformat(), what=what, resource=resource)
         return {"ok": False, "problem": f"{said(t)} on {day_said(d)} is not open.", "open_times": again.get("open_times", [])}
     contact = crm.upsert_contact(db, company, name=name, phone=phone, email=email, source=source, interest=what)
+    wait = source != "manual" and confirm_first(company)
     a = Appointment(company_id=company.id, contact_id=contact.id, item_id=item.id if item else None, resource=fits[t][0], day=d,
                     time=t.strftime("%H:%M"), minutes=length, what=(what or (item.title if item else n.booking))[:300],
-                    source=source, call_id=call_id or "")
+                    source=source, call_id=call_id or "", approval="waiting" if wait else "")
     try:
         with db.begin_nested():
             db.add(a)
@@ -271,12 +288,18 @@ def book(db: Session, company: Company, *, name: str, phone: str, day: str, time
     except IntegrityError:
         return {"ok": False, "problem": f"{said(t)} was just taken. Offer another time.",
                 "open_times": check_availability(db, company, d.isoformat(), what=what).get("open_times", [])}
-    crm.advance(db, company, contact, crm.booked_stage(company))
+    if wait:
+        _requested(db, company, contact)
+    else:
+        crm.advance(db, company, contact, crm.booked_stage(company))
     if contact.lead_status != "hot":
         contact.lead_status = "hot"
     if item and item.price and not contact.value:
         contact.value = item.price
     with_who = f" with {a.resource}" if a.resource else ""
+    if wait:
+        crm.log(db, company.id, contact.id, "booking", f"{n.booking} requested, waiting for your OK: {a.what}, {day_said(d)} at {said(t)}{with_who} (by {source}).")
+        return {"ok": True, "booking_id": a.id, "waiting": True, "say": f"Request saved: {name}, {a.what}, {day_said(d)} at {said(t)}{with_who}." + ASK_FIRST}
     crm.log(db, company.id, contact.id, "booking", f"{n.booking} booked: {a.what}, {day_said(d)} at {said(t)}{with_who} (by {source}).")
     return {"ok": True, "booking_id": a.id, "say": f"Booked: {name}, {a.what}, {day_said(d)} at {said(t)}{with_who}."}
 
@@ -409,16 +432,24 @@ def book_rental(db: Session, company: Company, *, name: str, phone: str, car: st
     days = (b - a).days
     contact = crm.upsert_contact(db, company, name=name, phone=phone, source=source, interest=f"Rent {item.title}, {days} days")
     row = Appointment(company_id=company.id, contact_id=contact.id, item_id=item.id, resource=f"car:{item.id}", day=a, end_day=b, time="10:00",
-                      minutes=company.slot_minutes or 60, what=f"Rental: {item.title}, {days} days, back {day_said(b)}", source=source, call_id=call_id or "")
+                      minutes=company.slot_minutes or 60, what=f"Rental: {item.title}, {days} days, back {day_said(b)}", source=source, call_id=call_id or "",
+                      approval="waiting" if source != "manual" and confirm_first(company) else "")
     try:
         with db.begin_nested():
             db.add(row)
             db.flush()
     except IntegrityError:
         return {"ok": False, "problem": f"{item.title} was just taken. Offer another car."}
-    crm.advance(db, company, contact, crm.booked_stage(company))
+    if row.approval:
+        _requested(db, company, contact)
+    else:
+        crm.advance(db, company, contact, crm.booked_stage(company))
     contact.lead_status = "hot"
     if "day" in (item.price_note or ""):
         contact.value = item.price * days
+    if row.approval:
+        crm.log(db, company.id, contact.id, "booking", f"Rental requested, waiting for your OK: {item.title}, {day_said(a)} to {day_said(b)} (by {source}).")
+        return {"ok": True, "booking_id": row.id, "waiting": True,
+                "say": f"Request saved: {name}, {item.title} from {day_said(a)} to {day_said(b)}, {_rent_price(company, item, days)}." + ASK_FIRST}
     crm.log(db, company.id, contact.id, "booking", f"Rental booked: {item.title}, {day_said(a)} to {day_said(b)} (by {source}).")
     return {"ok": True, "booking_id": row.id, "say": f"Booked: {name}, {item.title} from {day_said(a)} to {day_said(b)}, {_rent_price(company, item, days)}. Pick-up at 10 AM."}

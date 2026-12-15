@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from . import chat, crm, schedule, whatsapp
 from .models import Appointment, Company, Contact, Conversation, Item, Message, utcnow
+from .niches import niche
 from .security import aware
 
 log = logging.getLogger("automation")
@@ -48,13 +49,15 @@ DEFAULTS: dict = {
     "recall_template": "",
     "payment_link": "",
     "report_on": True,
+    "confirm_text": "Good news {name}, your {what} on {day} at {time} is confirmed. See you then.",
+    "decline_text": "Sorry {name}, {what} on {day} at {time} is not available. Shall I look for another time for you?",
 }
 STOP_WORDS = {"stop", "unsubscribe", "remove me", "ايقاف", "إيقاف", "توقف", "الغاء", "إلغاء الاشتراك"}
 YES_WORDS = {"yes", "y", "c", "confirm", "confirmed", "ok", "okay", "نعم", "اكيد", "أكيد", "تمام", "موافق", "تأكيد"}
 
 
 def get(company: Company) -> dict:
-    return {**DEFAULTS, **(company.automation or {})}
+    return {**DEFAULTS, "confirm_first": niche(company.niche).confirm_first, **(company.automation or {})}
 
 
 def fill(text: str, company: Company, contact: Contact | None, **more) -> str:  # noqa: ANN003
@@ -92,6 +95,43 @@ def reach(db: Session, company: Company, contact: Contact, text: str, template: 
     m = chat.add(db, conv, "ai", text, external_id=ext, status="sent")
     m.status = "sent"
     return True, ""
+
+
+def tell(db: Session, company: Company, contact: Contact | None, text: str) -> str:
+    """Give a customer an answer where they are: WhatsApp, else their website chat, else a job for the team. Says which."""
+    if contact is None:
+        return ""
+    if reach(db, company, contact, text)[0]:
+        return "whatsapp"
+    conv = db.scalar(select(Conversation).where(Conversation.company_id == company.id, Conversation.contact_id == contact.id,
+                                                Conversation.channel == "web").order_by(Conversation.id.desc()))
+    if conv is not None:
+        chat.add(db, conv, "ai", text)
+        return "chat"
+    crm.add_task(db, company, f"Tell {contact.name or 'the customer'}: {text}"[:500], contact_id=contact.id, source="ai")
+    return "task"
+
+
+def answer_request(db: Session, company: Company, a: Appointment, yes: bool, user_id: int | None = None) -> str:
+    """The owner pressed Confirmed or Not available on a request the AI took: the AI tells the customer."""
+    contact = db.get(Contact, a.contact_id) if a.contact_id else None
+    cfg = get(company)
+    t = schedule.parse_time(a.time)
+    words = {"what": a.what, "day": schedule.day_said(a.day), "time": schedule.said(t) if t else a.time}
+    if yes:
+        a.approval = "confirmed"
+        text = fill(cfg["confirm_text"], company, contact, **words)
+        if cfg["payment_link"] and a.deposit_status != "paid":
+            a.deposit_status = "requested"
+            text += f" To secure it, please pay the deposit here: {cfg['payment_link']}"
+        if contact:
+            crm.advance(db, company, contact, crm.booked_stage(company), user_id)
+    else:
+        a.approval, a.status = "declined", "cancelled"
+        text = fill(cfg["decline_text"], company, contact, **words)
+        slot_freed(db, company, a)
+    crm.log(db, company.id, a.contact_id, "booking", f"{'Confirmed' if yes else 'Not available'}: {a.what}, {words['day']} at {words['time']}.", user_id)
+    return tell(db, company, contact, text)
 
 
 # ------------------------------------------------------------------ a new lead

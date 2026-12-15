@@ -1,4 +1,4 @@
-"""The four kinds of business the platform serves, and what differs between them:
+"""The kinds of business the platform serves, and what differs between them:
 the words, the lead pipeline, the fields, the hours, the agent's job, and demo data.
 
 Adding a niche = one more entry in NICHES. Nothing else needs to change.
@@ -39,6 +39,7 @@ class Niche:
     country_code: str = "971"
     timezone: str = "Asia/Dubai"
     name_check: bool = False   # has the free "is your brand name at risk?" page
+    confirm_first: bool = False   # a booking the AI takes is a request until the owner presses Confirmed
 
 
 def _stages(*pairs: str) -> list[dict]:
@@ -313,7 +314,203 @@ TRADEMARK = Niche(
                 "Can I talk to someone tomorrow morning?"],
 )
 
-NICHES: dict[str, Niche] = {n.key: n for n in (REAL_ESTATE, CLINIC, SALON, CARS, TRADEMARK, SERVICES)}
+def _people(*rows: tuple) -> list[dict]:
+    """(name, phone, stage, lead mark, source, value, interest, details)"""
+    return [{"name": n, "phone": ph, "stage": st, "lead_status": ls, "source": so, "value": v, "interest": i, "details": d} for n, ph, st, ls, so, v, i, d in rows]
+
+
+BOATS = Niche(
+    key="boats", pitch="Answers every 'is it available, how much?' at once, collects people, date, time and hours, and asks you to confirm with one button.",
+    label="Boat and yacht rental", business="boat and yacht rental company", confirm_first=True,
+    contact="Customer", contacts="Customers", booking="Trip", bookings="Trips", item="Boat", items="Boats", resource="Captain", resources="Captains",
+    stages=_stages("new:New", "waiting:Waiting for owner", "booked:Confirmed", "deposit:Deposit paid", "won:Done", "lost:Lost"),
+    contact_fields=[_f("people", "People"), _f("date", "Date"), _f("start", "Start time"), _f("hours", "Hours"), _f("trip", "Trip type", "party, family, fishing, sunset"), _f("food", "Food")],
+    item_fields=[_f("guests", "Guests"), _f("length", "Length"), _f("minimum", "Minimum hours"), _f("includes", "What is included")],
+    hours=_hours(WEEK, ("08:00", "23:00")), slot_minutes=120,
+    agent_job=("You answer enquiries for a boat and yacht rental company. You suggest a boat that fits the group, give the price from the list, "
+               "explain the deposit, and take the trip request."),
+    qualify="Learn, one question at a time: how many people, the date, the start time, how many hours, the trip type (party, family, fishing, sunset) and whether they want food.",
+    rules=("Only talk about boats and prices that search_items returns. Work out a total only as price per hour times hours, and say it is an estimate. "
+           "Never promise weather, a route or a captain."),
+    hot="a trip was requested with a date, or they asked how to pay the deposit",
+    sample_resources=[],
+    sample_items=[
+        {"title": "55ft Yacht", "price": 900, "price_note": "per hour", "category": "Yacht", "minutes": 120, "details": {"guests": "15", "length": "55 ft", "minimum": "2", "includes": "Captain, crew, soft drinks, ice, speakers"}},
+        {"title": "66ft Yacht", "price": 1600, "price_note": "per hour", "category": "Yacht", "minutes": 120, "details": {"guests": "25", "length": "66 ft", "minimum": "2", "includes": "Captain, crew, soft drinks, ice, speakers"}},
+        {"title": "Speed boat", "price": 550, "price_note": "per hour", "category": "Boat", "minutes": 120, "details": {"guests": "10", "length": "36 ft", "minimum": "2", "includes": "Captain, water, ice"}},
+        {"title": "Fishing trip, 4 hours", "price": 1800, "price_note": "per trip", "category": "Fishing", "minutes": 240, "details": {"guests": "8", "includes": "Captain, rods, bait, water"}},
+    ],
+    sample_contacts=_people(
+        ("Ahmed Al Mansoori", "971500000101", "new", "follow_up", "chat", 2700, "55ft Yacht, 12 people, sunset, 3 hours", {"people": "12", "hours": "3", "trip": "sunset"}),
+        ("Sarah Thompson", "971500000102", "waiting", "hot", "whatsapp", 6400, "66ft Yacht, 25 people, party, 4 hours", {"people": "25", "hours": "4", "trip": "party", "food": "Live BBQ"}),
+        ("Priya Nair", "971500000104", "deposit", "hot", "call", 3600, "55ft Yacht, 14 people, family, 4 hours", {"people": "14", "hours": "4", "trip": "family"})),
+    sample_knowledge=("A 50% deposit secures the date; the rest is paid before boarding.\nFood is extra: live BBQ or buffet per person, ask the team for the menu.\n"
+                      "Free cancellation up to 48 hours before the trip. Bad weather: the trip is moved to another day at no cost.\nBring your ID. Children are welcome; life jackets are on board."),
+    demo_lines=["Is a boat available Friday for 12 people? How much?", "We are 20 for a birthday, 3 hours at sunset.", "How much is the deposit?"],
+)
+
+HOTEL = Niche(
+    key="hotel", pitch="Answers room and price questions day and night, takes the stay request with dates and guests, and asks you to confirm before it is booked.",
+    label="Hotels and holiday homes", business="hotel and holiday home company", confirm_first=True,
+    contact="Guest", contacts="Guests", booking="Stay", bookings="Stays", item="Room", items="Rooms", resource="Front desk", resources="Front desk",
+    stages=_stages("new:New enquiry", "waiting:Checking rooms", "booked:Confirmed", "deposit:Deposit paid", "won:Stayed", "lost:Lost"),
+    contact_fields=[_f("check_in", "Check-in"), _f("check_out", "Check-out"), _f("guests", "Guests"), _f("room", "Room type"), _f("requests", "Special requests")],
+    item_fields=[_f("sleeps", "Sleeps"), _f("beds", "Beds"), _f("view", "View"), _f("includes", "What is included")],
+    hours=_hours(WEEK, ("00:00", "23:59")), slot_minutes=60,
+    agent_job=("You answer enquiries for a hotel and holiday home company. You explain the rooms and prices from the list, answer questions about the stay, "
+               "and take the stay request."),
+    qualify="Learn, one question at a time: check-in date, check-out date, how many adults and children, the room type they like, and any special request.",
+    rules=("Only talk about rooms and prices that search_items returns. Never promise an upgrade, a view, early check-in or late check-out: the front desk confirms those. "
+           "Work out a total only as price per night times nights, and say it is an estimate."),
+    hot="a stay was requested with dates, or they asked how to pay",
+    sample_resources=[],
+    sample_items=[
+        {"title": "Deluxe room", "price": 420, "price_note": "per night", "category": "Rooms", "details": {"sleeps": "2", "beds": "1 king", "view": "City", "includes": "Breakfast, Wi-Fi, pool"}},
+        {"title": "Family suite", "price": 780, "price_note": "per night", "category": "Suites", "details": {"sleeps": "4", "beds": "1 king, 2 single", "view": "Sea", "includes": "Breakfast, Wi-Fi, pool, kids club"}},
+        {"title": "Two-bedroom holiday home", "price": 950, "price_note": "per night", "category": "Homes", "details": {"sleeps": "5", "beds": "2 bedrooms", "view": "Marina", "includes": "Kitchen, parking, weekly cleaning"}},
+    ],
+    sample_contacts=_people(
+        ("Elena Rossi", "971500000201", "new", "follow_up", "chat", 2340, "Family suite, 3 nights, 2 adults 2 children", {"guests": "2 adults, 2 children", "room": "Family suite"}),
+        ("Omar Khalid", "971500000202", "waiting", "hot", "whatsapp", 1260, "Deluxe room, 3 nights, late check-out asked", {"guests": "2", "room": "Deluxe", "requests": "Late check-out"}),
+        ("Grace Lee", "971500000203", "deposit", "hot", "call", 6650, "Holiday home, 7 nights", {"guests": "4", "room": "Two-bedroom home"})),
+    sample_knowledge=("Check-in from 3 PM, check-out by 12 noon.\nBreakfast 6:30 to 10:30 AM. Pool 7 AM to 9 PM.\nFree cancellation up to 3 days before arrival.\n"
+                      "A deposit of one night secures the booking. Airport pick-up can be arranged for a fee. Pets are not allowed."),
+    demo_lines=["Do you have a family room from the 20th for 3 nights?", "How much is the deluxe room with breakfast?", "Can I check in early?"],
+)
+
+RESTAURANT = Niche(
+    key="restaurant", pitch="Takes table bookings and catering enquiries on the phone and WhatsApp, answers menu and opening questions, and reminds guests before they come.",
+    label="Restaurants and cafes", business="restaurant",
+    contact="Guest", contacts="Guests", booking="Table", bookings="Tables", item="Menu item", items="Menu", resource="Area", resources="Areas",
+    stages=_stages("new:New", "contacted:Contacted", "booked:Table booked", "quote:Catering quote sent", "won:Came", "lost:Lost"),
+    contact_fields=[_f("party", "People"), _f("occasion", "Occasion"), _f("diet", "Allergies or diet"), _f("catering", "Catering request")],
+    item_fields=[_f("includes", "What is in it"), _f("diet", "Diet", "vegetarian, vegan, gluten free")],
+    hours=_hours(WEEK, ("12:00", "23:30")), slot_minutes=90,
+    agent_job="You answer the phone and messages for a restaurant. You book tables, answer questions about the menu, prices and opening times, and take catering and event enquiries.",
+    qualify="Learn, one question at a time: how many people, the day and time, the occasion, and any allergy or diet need.",
+    rules="Only talk about dishes and prices that search_items returns. Never promise that a dish is free of an allergen: say the kitchen will confirm.",
+    hot="a table was booked, or they asked for a catering or event quote",
+    sample_resources=["Indoor", "Terrace"],
+    sample_items=[
+        {"title": "Mixed grill for two", "price": 165, "category": "Mains", "details": {"includes": "Lamb, chicken, kofta, rice, salad"}},
+        {"title": "Set lunch", "price": 59, "category": "Lunch", "details": {"includes": "Starter, main, soft drink"}},
+        {"title": "Birthday set menu", "price": 120, "price_note": "per person", "category": "Events", "details": {"includes": "Starters to share, main, dessert, cake service"}},
+    ],
+    sample_contacts=_people(
+        ("Hana Yusuf", "971500000301", "booked", "hot", "call", 600, "Table for 6, birthday", {"party": "6", "occasion": "Birthday"}),
+        ("Mark Evans", "971500000302", "quote", "follow_up", "whatsapp", 4800, "Catering for 40 people, office lunch", {"party": "40", "catering": "Office lunch"}),
+        ("Lina Farah", "971500000303", "new", "follow_up", "chat", 0, "Asked about vegan options", {"diet": "Vegan"})),
+    sample_knowledge="Open every day 12 noon to 11:30 PM. Free parking behind the building.\nGroups of 10 or more need a deposit.\nWe do outside catering for 20 people and more with 3 days notice.\nNo alcohol is served.",
+    demo_lines=["A table for 6 tomorrow at 8 PM, it's a birthday.", "Do you have vegan dishes?", "Can you cater an office lunch for 40?"],
+)
+
+HOME = Niche(
+    key="home", pitch="Answers 'how much, when can you come?' at once, books the visit with the address and the job, and follows up every quote.",
+    label="Home services (cleaning, AC, maintenance)", business="home services company",
+    contact="Customer", contacts="Customers", booking="Visit", bookings="Visits", item="Service", items="Services", resource="Team", resources="Teams",
+    stages=_stages("new:New", "contacted:Contacted", "booked:Visit booked", "quote:Quote sent", "won:Job done", "lost:Lost"),
+    contact_fields=[_f("service", "Service"), _f("area", "Area"), _f("property", "Home type", "studio, 2 bed, villa"), _f("problem", "What is wrong"), _f("access", "Access notes")],
+    item_fields=[_f("includes", "What is included"), _f("unit", "Priced per", "hour, visit, unit")],
+    hours=_hours(WEEK[:6], ("08:00", "20:00")), slot_minutes=120,
+    agent_job="You answer enquiries for a home services company (cleaning, AC, plumbing, electrical, pest control, handyman). You explain the services and prices from the list and book a visit.",
+    qualify="Learn, one question at a time: which service, the area and building, the home type and size, what the problem is, and when they want the visit.",
+    rules="Only quote prices that search_items returns. For repairs, never give a final price before the visit: say the technician will confirm after checking.",
+    hot="a visit was booked, or the job is urgent (leak, no AC, no power)",
+    sample_resources=["Team A", "Team B"],
+    sample_items=[
+        {"title": "Home cleaning", "price": 35, "price_note": "per hour, per cleaner", "category": "Cleaning", "minutes": 180, "details": {"includes": "2 cleaners minimum 2 hours, materials on request", "unit": "hour"}},
+        {"title": "AC service", "price": 120, "price_note": "per unit", "category": "AC", "minutes": 60, "details": {"includes": "Filter clean, gas check, drain flush", "unit": "unit"}},
+        {"title": "Plumber or electrician visit", "price": 150, "price_note": "first hour", "category": "Repairs", "minutes": 60, "details": {"includes": "Check and small fixes; parts are extra", "unit": "visit"}},
+        {"title": "Deep cleaning, 2 bedroom", "price": 650, "category": "Cleaning", "minutes": 300, "details": {"includes": "Kitchen, bathrooms, windows inside", "unit": "visit"}},
+    ],
+    sample_contacts=_people(
+        ("Fatima Noor", "971500000401", "booked", "hot", "whatsapp", 360, "AC service, 3 units", {"service": "AC", "area": "JVC", "property": "2 bed"}),
+        ("James Carter", "971500000402", "quote", "follow_up", "call", 1800, "Deep clean, villa move-out", {"service": "Deep cleaning", "area": "Arabian Ranches", "property": "Villa"}),
+        ("Ravi Menon", "971500000403", "new", "hot", "chat", 150, "Water leak under the sink, urgent", {"service": "Plumbing", "problem": "Leak under sink"})),
+    sample_knowledge="We cover all of Dubai and Sharjah. Same-day visits when a team is free.\nPayment by card or cash after the job. Repairs carry a 30-day warranty on the work.\nA visit cancelled less than 2 hours before is charged AED 50.",
+    demo_lines=["My AC is not cooling, can someone come today?", "How much is cleaning for a 2 bedroom flat?", "I need a deep clean before I move out."],
+)
+
+FITNESS = Niche(
+    key="fitness", pitch="Answers membership and class questions, books the free trial visit, and follows up every person who came once and did not join.",
+    label="Gyms and fitness studios", business="gym and fitness studio",
+    contact="Lead", contacts="Leads", booking="Trial visit", bookings="Trial visits", item="Membership", items="Memberships and classes", resource="Trainer", resources="Trainers",
+    stages=_stages("new:New", "contacted:Contacted", "booked:Trial booked", "quote:Offer sent", "won:Member", "lost:Lost"),
+    contact_fields=[_f("goal", "Goal", "lose weight, build muscle, fitness"), _f("experience", "Experience"), _f("times", "Preferred times"), _f("interest", "Class or personal training")],
+    item_fields=[_f("includes", "What is included"), _f("term", "Term", "monthly, 3 months, yearly")],
+    hours=_hours(WEEK, ("06:00", "23:00")), slot_minutes=60,
+    agent_job="You answer enquiries for a gym and fitness studio. You explain memberships, classes and personal training from the list, and book a free trial visit.",
+    qualify="Learn, one question at a time: their goal, whether they trained before, the times that suit them, and whether they want classes, the gym or personal training.",
+    rules="Only quote prices that search_items returns. Never give medical or diet advice and never promise a result: say the trainer will make a plan.",
+    hot="a trial visit was booked, or they want to join this week",
+    sample_resources=["Coach Sam", "Coach Nadia"],
+    sample_items=[
+        {"title": "Monthly membership", "price": 299, "price_note": "per month", "category": "Membership", "details": {"includes": "Gym, classes, lockers", "term": "monthly"}},
+        {"title": "Yearly membership", "price": 2490, "price_note": "per year", "category": "Membership", "details": {"includes": "Gym, classes, 2 trainer sessions", "term": "yearly"}},
+        {"title": "Personal training, 10 sessions", "price": 1800, "category": "Training", "details": {"includes": "One to one, plan included"}},
+        {"title": "Free trial visit", "price": 0, "category": "Trial", "minutes": 60, "details": {"includes": "Tour and one class"}},
+    ],
+    sample_contacts=_people(
+        ("Yousef Ali", "971500000501", "booked", "hot", "chat", 2490, "Trial tomorrow, wants yearly", {"goal": "Build muscle"}),
+        ("Maria Costa", "971500000502", "quote", "follow_up", "whatsapp", 1800, "Personal training offer sent", {"goal": "Lose weight", "interest": "Personal training"}),
+        ("Tom Reed", "971500000503", "new", "follow_up", "call", 299, "Asked about ladies-only hours", {})),
+    sample_knowledge="Open every day 6 AM to 11 PM. Ladies-only hours 9 to 11 AM on weekdays.\nMemberships can be frozen for up to 30 days a year. Towels and lockers are free. Parking is free for 2 hours.",
+    demo_lines=["How much is a membership?", "Can I come for a free trial tomorrow evening?", "Do you have ladies-only hours?"],
+)
+
+EDUCATION = Niche(
+    key="education", pitch="Answers course and fee questions from parents and students, books the assessment or trial class, and follows up until they enrol.",
+    label="Schools, tutoring and training", business="training and tutoring centre",
+    contact="Enquiry", contacts="Enquiries", booking="Trial class", bookings="Trial classes", item="Course", items="Courses", resource="Teacher", resources="Teachers",
+    stages=_stages("new:New", "contacted:Contacted", "booked:Trial booked", "quote:Fees sent", "won:Enrolled", "lost:Lost"),
+    contact_fields=[_f("student", "Student name"), _f("age", "Age or grade"), _f("subject", "Subject or course"), _f("level", "Level"), _f("times", "Preferred days and times")],
+    item_fields=[_f("includes", "What is included"), _f("ages", "Ages or grades"), _f("schedule", "Schedule")],
+    hours=_hours(WEEK[:6], ("09:00", "20:00")), slot_minutes=60,
+    agent_job="You answer enquiries for a training and tutoring centre. You explain the courses, schedules and fees from the list and book a trial class or an assessment.",
+    qualify="Learn, one question at a time: who the student is and their age or grade, the subject or course, their level, and the days and times that suit them.",
+    rules="Only quote fees that search_items returns. Never promise a grade, a score or a certificate result.",
+    hot="a trial class or assessment was booked, or they asked how to enrol and pay",
+    sample_resources=["Ms. Rana", "Mr. David"],
+    sample_items=[
+        {"title": "Maths tutoring, grades 6 to 10", "price": 150, "price_note": "per hour", "category": "Tutoring", "minutes": 60, "details": {"ages": "Grades 6 to 10", "schedule": "After school and weekends"}},
+        {"title": "IELTS preparation, 6 weeks", "price": 2200, "category": "Courses", "details": {"includes": "24 hours of class, 3 mock tests", "schedule": "Mon, Wed, Sat evenings"}},
+        {"title": "Free trial class", "price": 0, "category": "Trial", "minutes": 60, "details": {"includes": "Level check and one class"}},
+    ],
+    sample_contacts=_people(
+        ("Aisha Rahman", "971500000601", "booked", "hot", "whatsapp", 1800, "Maths for her son, grade 8", {"student": "Zayd", "age": "Grade 8", "subject": "Maths"}),
+        ("Daniel Kim", "971500000602", "quote", "follow_up", "chat", 2200, "IELTS, needs 7.0 by March", {"subject": "IELTS", "level": "6.0 now"}),
+        ("Nora Saleh", "971500000603", "new", "follow_up", "call", 0, "Asked about weekend classes", {})),
+    sample_knowledge="Classes are in small groups of up to 6, or one to one.\nFees are paid monthly in advance. A missed class can be moved with 24 hours notice.\nOnline classes are available for every course.",
+    demo_lines=["My son is in grade 8 and needs help with maths.", "How much is the IELTS course and when does it start?", "Can we try one class first?"],
+)
+
+TRAVEL = Niche(
+    key="travel", pitch="Answers tour and price questions in any language, takes the booking request with date and group size, and asks you to confirm before it is booked.",
+    label="Tours and travel", business="tours and travel company", confirm_first=True,
+    contact="Traveller", contacts="Travellers", booking="Tour", bookings="Tours", item="Tour", items="Tours", resource="Guide", resources="Guides",
+    stages=_stages("new:New", "waiting:Checking places", "booked:Confirmed", "deposit:Paid", "won:Done", "lost:Lost"),
+    contact_fields=[_f("date", "Date"), _f("people", "Adults and children"), _f("pickup", "Pick-up place"), _f("language", "Language"), _f("requests", "Special requests")],
+    item_fields=[_f("includes", "What is included"), _f("duration", "How long"), _f("pickup", "Pick-up")],
+    hours=_hours(WEEK, ("07:00", "22:00")), slot_minutes=240,
+    agent_job="You answer enquiries for a tours and travel company. You explain the tours and prices from the list and take the booking request.",
+    qualify="Learn, one question at a time: which tour, the date, how many adults and children, the hotel or pick-up place, and any special request.",
+    rules="Only talk about tours and prices that search_items returns. Never promise weather, wildlife sightings or visa approval.",
+    hot="a tour was requested with a date, or they asked how to pay",
+    sample_resources=[],
+    sample_items=[
+        {"title": "Evening desert safari", "price": 180, "price_note": "per person", "category": "Desert", "minutes": 360, "details": {"includes": "Pick-up, dune drive, BBQ dinner, show", "duration": "6 hours"}},
+        {"title": "Abu Dhabi city tour", "price": 220, "price_note": "per person", "category": "City", "minutes": 480, "details": {"includes": "Guide, transport, mosque visit", "duration": "8 hours"}},
+        {"title": "Private dhow dinner cruise", "price": 2500, "price_note": "per group", "category": "Cruise", "minutes": 120, "details": {"includes": "Up to 20 guests, buffet dinner", "duration": "2 hours"}},
+    ],
+    sample_contacts=_people(
+        ("Lucas Meyer", "971500000701", "waiting", "hot", "whatsapp", 720, "Desert safari, 4 adults, Friday", {"people": "4 adults", "pickup": "Marina hotel"}),
+        ("Sofia Ivanova", "971500000702", "new", "follow_up", "chat", 880, "City tour, 2 adults 2 children", {"people": "2 adults, 2 children", "language": "Russian"}),
+        ("Chen Wei", "971500000703", "deposit", "hot", "call", 2500, "Private dhow cruise, anniversary", {"people": "12"})),
+    sample_knowledge="Hotel pick-up and drop-off are included in Dubai and Abu Dhabi city.\nChildren under 4 are free; ages 4 to 11 pay half.\nFree cancellation up to 24 hours before. Bring your passport or Emirates ID.",
+    demo_lines=["How much is the desert safari for 4 people on Friday?", "Do you pick up from my hotel?", "Is the city tour good for children?"],
+)
+
+NICHES: dict[str, Niche] = {n.key: n for n in (REAL_ESTATE, CLINIC, SALON, CARS, BOATS, HOTEL, RESTAURANT, HOME, FITNESS, EDUCATION, TRAVEL, TRADEMARK, SERVICES)}
 
 
 def niche(key: str) -> Niche:
