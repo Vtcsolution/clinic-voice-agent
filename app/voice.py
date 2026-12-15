@@ -268,13 +268,21 @@ def call_problem(db: Session, company: Company, contact: Contact) -> str | None:
 def place_call(db: Session, company: Company, contact: Contact, purpose: str) -> Call:
     s = settings()
     variables = prompts.voice_variables(company, purpose=purpose, customer_name=contact.name, customer_phone=crm.phone_said(contact.phone))
-    made = Platform(s.retell_api_key).phone_call({
-        "from_number": company.voice_from_number or s.voice_from_number,
-        "to_number": crm.phone_said(contact.phone),
-        "override_agent_id": agent_for(db, company),
-        "metadata": {"company_id": str(company.id), "contact_id": str(contact.id)},
-        "retell_llm_dynamic_variables": variables,
-    })
+    # the voice platform only knows a number written like +19386669504: no spaces, brackets or dashes
+    from_number = "+" + "".join(ch for ch in (company.voice_from_number or s.voice_from_number) if ch.isdigit())
+    try:
+        made = Platform(s.retell_api_key).phone_call({
+            "from_number": from_number,
+            "to_number": "+" + "".join(ch for ch in contact.phone if ch.isdigit()),
+            "override_agent_id": agent_for(db, company),
+            "metadata": {"company_id": str(company.id), "contact_id": str(contact.id)},
+            "retell_llm_dynamic_variables": variables,
+        })
+    except RuntimeError as exc:
+        if "404" in str(exc):
+            raise RuntimeError(f"the voice platform does not know the number {from_number}. In Settings, 'Phone number for AI calls' must be the "
+                               "number bought in the same voice account as the key in Connections") from exc
+        raise
     row = Call(company_id=company.id, call_id=str(made.get("call_id") or ""), contact_id=contact.id, direction="outbound",
                purpose=purpose[:300], from_number=made.get("from_number") or "", to_number=made.get("to_number") or "",
                started_at=datetime.now(timezone.utc))
