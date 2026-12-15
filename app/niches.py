@@ -40,6 +40,7 @@ class Niche:
     timezone: str = "Asia/Dubai"
     name_check: bool = False   # has the free "is your brand name at risk?" page
     confirm_first: bool = False   # a booking the AI takes is a request until the owner presses Confirmed
+    deposit_percent: int = 0      # the share asked up front; the owner can change it in Automations
 
 
 def _stages(*pairs: str) -> list[dict]:
@@ -321,7 +322,7 @@ def _people(*rows: tuple) -> list[dict]:
 
 BOATS = Niche(
     key="boats", pitch="Answers every 'is it available, how much?' at once, collects people, date, time and hours, and asks you to confirm with one button.",
-    label="Boat and yacht rental", business="boat and yacht rental company", confirm_first=True,
+    label="Boat and yacht rental", business="boat and yacht rental company", confirm_first=True, deposit_percent=50,
     contact="Customer", contacts="Customers", booking="Trip", bookings="Trips", item="Boat", items="Boats", resource="Captain", resources="Captains",
     stages=_stages("new:New", "waiting:Waiting for owner", "booked:Confirmed", "deposit:Deposit paid", "won:Done", "lost:Lost"),
     contact_fields=[_f("people", "People"), _f("date", "Date"), _f("start", "Start time"), _f("hours", "Hours"), _f("trip", "Trip type", "party, family, fishing, sunset"), _f("food", "Food")],
@@ -330,7 +331,7 @@ BOATS = Niche(
     agent_job=("You answer enquiries for a boat and yacht rental company. You suggest a boat that fits the group, give the price from the list, "
                "explain the deposit, and take the trip request."),
     qualify="Learn, one question at a time: how many people, the date, the start time, how many hours, the trip type (party, family, fishing, sunset) and whether they want food.",
-    rules=("Only talk about boats and prices that search_items returns. Work out a total only as price per hour times hours, and say it is an estimate. "
+    rules=("Only talk about boats and prices that search_items returns. For any total or deposit call get_quote, and say it is an estimate. "
            "Never promise weather, a route or a captain."),
     hot="a trip was requested with a date, or they asked how to pay the deposit",
     sample_resources=[],
@@ -361,7 +362,7 @@ HOTEL = Niche(
                "and take the stay request."),
     qualify="Learn, one question at a time: check-in date, check-out date, how many adults and children, the room type they like, and any special request.",
     rules=("Only talk about rooms and prices that search_items returns. Never promise an upgrade, a view, early check-in or late check-out: the front desk confirms those. "
-           "Work out a total only as price per night times nights, and say it is an estimate."),
+           "For any total call get_quote with the number of nights, and say it is an estimate."),
     hot="a stay was requested with dates, or they asked how to pay",
     sample_resources=[],
     sample_items=[

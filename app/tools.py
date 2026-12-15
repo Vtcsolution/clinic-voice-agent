@@ -79,6 +79,12 @@ def definitions(n: Niche) -> list[dict]:
                         "note": {"type": "string", "description": "What the team must do, in one sentence."},
                         "when": {"type": "string", "description": "Optional: when they want the call, in their words."}},
          "required": ["name", "phone", "note"]},
+        {"name": "get_quote", "waiting": "A short line that you are working out the price.",
+         "description": (f"Work out a total price and the deposit for a {it}: price times quantity (hours, nights, days or people). "
+                         "Call it before saying any total or deposit. Never do the sum yourself."),
+         "properties": {"item": {"type": "string", "description": f"The {it}, as search_items named it."},
+                        "quantity": {"type": "number", "description": "How many hours, nights, days or people. 1 if it is a single price."}},
+         "required": ["item"]},
         {"name": "send_payment_link", "waiting": "A short line that you are getting the payment link.",
          "description": "Get the business's online payment link, to pay a deposit or a booking. Use it only when the customer asks to pay or a deposit is needed.",
          "properties": {"phone": PHONE}, "required": []},
@@ -158,7 +164,20 @@ def book(db: Session, ctx: Ctx, args: dict) -> dict:
                         source=ctx.channel, call_id=ctx.call_id)
     if out.get("ok"):
         _seen(ctx, db, phone)
+    if out.get("waiting"):
+        _alert_request(db, ctx, out)
     return out
+
+
+def _alert_request(db: Session, ctx: Ctx, out: dict) -> None:
+    from . import automation
+
+    automation.alert_owner(db, ctx.company, f"Waiting for your OK: {out['say'].split('.')[0]}",
+                           [out["say"].split(" This is a request")[0], "Open the dashboard and press Confirmed or Not available. The AI then tells the customer."])
+
+
+def get_quote(db: Session, ctx: Ctx, args: dict) -> dict:
+    return schedule.quote(db, ctx.company, _s(args, "item"), args.get("quantity") or 1)
 
 
 def find(db: Session, ctx: Ctx, args: dict) -> dict:
@@ -195,6 +214,10 @@ def callback(db: Session, ctx: Ctx, args: dict) -> dict:
     when = _s(args, "when")
     crm.add_task(db, ctx.company, f"Call back: {_s(args, 'note')}{' (' + when + ')' if when else ''}", contact_id=c.id, source=ctx.channel)
     ctx.contact_ids.add(c.id)
+    from . import automation
+
+    automation.alert_owner(db, ctx.company, f"Call back wanted: {c.name or phone}",
+                           [f"{c.name or 'Someone'} ({phone}) asked for a call back{' ' + when if when else ''}.", _s(args, "note")])
     return {"ok": True, "say": "The team will call them back."}
 
 
@@ -232,10 +255,13 @@ def rental_book(db: Session, ctx: Ctx, args: dict) -> dict:
                                to_day=_s(args, "to_day"), source=ctx.channel, call_id=ctx.call_id)
     if out.get("ok"):
         _seen(ctx, db, phone)
+    if out.get("waiting"):
+        _alert_request(db, ctx, out)
     return out
 
 
 RUN = {
+    "get_quote": get_quote,
     "send_payment_link": payment,
     "check_rental": rental_check,
     "book_rental": rental_book,

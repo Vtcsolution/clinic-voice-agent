@@ -304,6 +304,11 @@ class Broadcast(Base):
     total: Mapped[int] = mapped_column(Integer, default=0)
     sent: Mapped[int] = mapped_column(Integer, default=0)
     failed: Mapped[int] = mapped_column(Integer, default=0)
+    channel: Mapped[str] = mapped_column(String(10), default="whatsapp")   # whatsapp | email
+    subject: Mapped[str] = mapped_column(String(200), default="")
+    body: Mapped[str] = mapped_column(Text, default="")
+    opens: Mapped[int] = mapped_column(Integer, default=0)                 # people who opened the email
+    send_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = _created()
 
 
@@ -314,6 +319,7 @@ class BroadcastSend(Base):
     broadcast_id: Mapped[int] = mapped_column(ForeignKey("broadcasts.id", ondelete="CASCADE"), index=True)
     contact_id: Mapped[int] = mapped_column(ForeignKey("contacts.id", ondelete="CASCADE"))
     status: Mapped[str] = mapped_column(String(10), default="waiting")  # waiting | sent | failed
+    opened: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class AdCost(Base):

@@ -876,6 +876,8 @@ class AutomationIn(BaseModel):
     recall_template: str = Field(default="", max_length=80)
     payment_link: str = Field(default="", max_length=300)
     report_on: bool = True
+    deposit_percent: int = Field(default=0, ge=0, le=100)
+    alert_on: bool = True
     confirm_first: bool = False
     confirm_text: str = Field(default=automation.DEFAULTS["confirm_text"], min_length=2, max_length=900)
     decline_text: str = Field(default=automation.DEFAULTS["decline_text"], min_length=2, max_length=900)
@@ -939,9 +941,13 @@ def get_plan(me: Me = Depends(member), db: Session = Depends(db_session)) -> dic
 
 class CampaignIn(BaseModel):
     name: str = Field(min_length=2, max_length=160)
-    template: str = Field(min_length=1, max_length=80)
+    template: str = Field(default="", max_length=80)
     language: str = Field(default="en", max_length=10)
     segment: dict = {}
+    channel: str = Field(default="whatsapp", max_length=10)
+    subject: str = Field(default="", max_length=200)
+    body: str = Field(default="", max_length=8000)
+    when: str = Field(default="now", max_length=8)   # now | best
 
 
 def _segment(raw: dict) -> dict:
@@ -959,18 +965,31 @@ def _segment(raw: dict) -> dict:
 @router.get("/campaigns")
 def get_campaigns(me: Me = Depends(member), db: Session = Depends(db_session)) -> dict:
     rows = db.scalars(select(Broadcast).where(Broadcast.company_id == me.company.id).order_by(Broadcast.id.desc()).limit(100))
-    return {"whatsapp": whatsapp.connected(me.company),
+    return {"whatsapp": whatsapp.connected(me.company), "mail": reports.mail_ready(),
             "campaigns": [{"id": b.id, "name": b.name, "template": b.template, "status": b.status, "total": b.total, "sent": b.sent,
-                           "failed": b.failed, "at": iso(b.created_at)} for b in rows]}
+                           "failed": b.failed, "at": iso(b.created_at), "channel": b.channel or "whatsapp", "subject": b.subject, "opens": b.opens or 0,
+                           "send_at": iso(b.send_at)} for b in rows]}
 
 
 @router.post("/campaigns/count")
 def count_campaign(body: dict, me: Me = Depends(member), db: Session = Depends(db_session)) -> dict:
-    return {"people": len(campaigns.audience(db, me.company, _segment(body)))}
+    return {"people": len(campaigns.audience(db, me.company, _segment(body), "email" if body.get("channel") == "email" else "whatsapp"))}
 
 
 @router.post("/campaigns")
 def start_campaign(body: CampaignIn, me: Me = Depends(owner), db: Session = Depends(db_session)) -> dict:
+    if body.channel == "email":
+        if not reports.mail_ready():
+            raise HTTPException(status_code=409, detail="Email sending is not set up yet (Connections, Email).")
+        if len(body.subject.strip()) < 2 or len(body.body.strip()) < 10:
+            raise HTTPException(status_code=422, detail="Write a subject and a message.")
+        from .. import prospects
+
+        b = campaigns.start(db, me.company, body.name, "", "", _segment(body.segment), "email", body.subject.strip(), body.body.strip(),
+                            prospects.best_time() if body.when == "best" else None)
+        return {"ok": True, "id": b.id, "people": b.total, "send_at": iso(b.send_at)}
+    if not body.template.strip():
+        raise HTTPException(status_code=422, detail="Type the approved template name.")
     if not whatsapp.connected(me.company):
         raise HTTPException(status_code=409, detail="Connect WhatsApp first (Settings).")
     b = campaigns.start(db, me.company, body.name, body.template.strip(), body.language.strip(), _segment(body.segment))
@@ -1021,3 +1040,28 @@ def notices(after: int = 0, me: Me = Depends(member), db: Session = Depends(db_s
     return {"last": rows[0].id if rows else 0, "new": sum(1 for a in rows if a.id > after) if after else 0,
             "items": [{"id": a.id, "kind": a.kind, "text": a.text, "contact_id": a.contact_id, "contact": names.get(a.contact_id or 0, ""),
                        "at": iso(a.created_at)} for a in rows]}
+
+
+@router.post("/bookings/{booking_id}/receipt/send")
+def send_receipt(booking_id: int, me: Me = Depends(member), db: Session = Depends(db_session)) -> dict:
+    """Give the customer their receipt (or booking summary): WhatsApp, else their chat, else email."""
+    a = _get(db, Appointment, booking_id, me.company)
+    c = me.company
+    contact = db.get(Contact, a.contact_id) if a.contact_id else None
+    if contact is None:
+        raise HTTPException(status_code=409, detail="This booking has no customer.")
+    word = "receipt" if a.deposit_status == "paid" else "booking summary"
+    link = settings().public_base_url + schedule.as_row(a, contact)["receipt"]
+    text = automation.fill(f"Hi {{name}}, here is your {word} from {{business}}: {link}", c, contact)
+    told = automation.tell(db, c, contact, text, task=False)
+    if not told and contact.email and reports.mail_ready():
+        try:
+            if reports.send_mail([contact.email], f"Your {word} from {c.name}",
+                                 f'<p style="font:15px/1.6 Arial,sans-serif;color:#12262b">{text.replace(link, f"<a href={chr(34)}{link}{chr(34)}>{link}</a>")}</p>'):
+                told = "email"
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=502, detail=f"The email was not sent: {str(exc)[:120]}") from exc
+    if not told:
+        raise HTTPException(status_code=409, detail="No WhatsApp, chat or email for this customer. Open the receipt and share the link yourself.")
+    crm.log(db, c.id, contact.id, "note", f"The {word} was sent ({told}).", me.user.id)
+    return {"ok": True, "told": told}

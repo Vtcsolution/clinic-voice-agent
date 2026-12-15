@@ -49,6 +49,7 @@ DEFAULTS: dict = {
     "recall_template": "",
     "payment_link": "",
     "report_on": True,
+    "alert_on": True,
     "confirm_text": "Good news {name}, your {what} on {day} at {time} is confirmed. See you then.",
     "decline_text": "Sorry {name}, {what} on {day} at {time} is not available. Shall I look for another time for you?",
 }
@@ -57,7 +58,8 @@ YES_WORDS = {"yes", "y", "c", "confirm", "confirmed", "ok", "okay", "نعم", "�
 
 
 def get(company: Company) -> dict:
-    return {**DEFAULTS, "confirm_first": niche(company.niche).confirm_first, **(company.automation or {})}
+    n = niche(company.niche)
+    return {**DEFAULTS, "confirm_first": n.confirm_first, "deposit_percent": n.deposit_percent, **(company.automation or {})}
 
 
 def fill(text: str, company: Company, contact: Contact | None, **more) -> str:  # noqa: ANN003
@@ -97,7 +99,7 @@ def reach(db: Session, company: Company, contact: Contact, text: str, template: 
     return True, ""
 
 
-def tell(db: Session, company: Company, contact: Contact | None, text: str) -> str:
+def tell(db: Session, company: Company, contact: Contact | None, text: str, task: bool = True) -> str:
     """Give a customer an answer where they are: WhatsApp, else their website chat, else a job for the team. Says which."""
     if contact is None:
         return ""
@@ -108,8 +110,37 @@ def tell(db: Session, company: Company, contact: Contact | None, text: str) -> s
     if conv is not None:
         chat.add(db, conv, "ai", text)
         return "chat"
+    if not task:
+        return ""
     crm.add_task(db, company, f"Tell {contact.name or 'the customer'}: {text}"[:500], contact_id=contact.id, source="ai")
     return "task"
+
+
+def alert_owner(db: Session, company: Company, subject: str, lines: list[str]) -> int:
+    """Email the owners at once (a request is waiting, a call back is wanted), so they know without the dashboard open."""
+    import threading
+
+    from . import reports
+    from .config import settings
+    from .models import User
+
+    if not get(company).get("alert_on", True) or company.is_demo or not reports.mail_ready():
+        return 0
+    to = [u.email for u in db.scalars(select(User).where(User.company_id == company.id, User.role == "owner", User.active.is_(True))) if u.email]
+    if not to:
+        return 0
+    esc = lambda x: str(x).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")  # noqa: E731
+    html = "".join(f'<p style="font:15px/1.6 Arial,sans-serif;color:#12262b;margin:0 0 12px">{esc(x)}</p>' for x in lines)
+    html += f'<p style="font:15px/1.6 Arial,sans-serif;margin:0"><a href="{settings().public_base_url}/app">Open the dashboard</a></p>'
+
+    def go() -> None:
+        try:
+            reports.send_mail(to, subject[:200], html)
+        except Exception as exc:  # noqa: BLE001 - an alert must never break a call or a chat
+            log.warning("owner alert for company %s was not sent: %s", company.id, exc)
+
+    threading.Thread(target=go, daemon=True).start()
+    return len(to)
 
 
 def answer_request(db: Session, company: Company, a: Appointment, yes: bool, user_id: int | None = None) -> str:

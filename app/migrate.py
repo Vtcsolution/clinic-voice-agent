@@ -17,6 +17,12 @@ ADDED: list[tuple[str, str, str]] = [
     ("prospects", "send_at", "TIMESTAMP WITH TIME ZONE"),
     ("prospects", "queued_subject", "VARCHAR(200) DEFAULT ''"),
     ("prospects", "queued_html", "TEXT DEFAULT ''"),
+    ("broadcasts", "channel", "VARCHAR(10) DEFAULT 'whatsapp'"),
+    ("broadcasts", "subject", "VARCHAR(200) DEFAULT ''"),
+    ("broadcasts", "body", "TEXT DEFAULT ''"),
+    ("broadcasts", "opens", "INTEGER DEFAULT 0"),
+    ("broadcasts", "send_at", "TIMESTAMP WITH TIME ZONE"),
+    ("broadcast_sends", "opened", "BOOLEAN DEFAULT FALSE"),
 ]
 
 

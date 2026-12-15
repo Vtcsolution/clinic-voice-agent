@@ -174,3 +174,90 @@ def test_the_dashboard_has_the_bell_and_the_new_buttons(admin):
         assert words in js
     make = make_company(admin, "Any Co", "travel")
     assert 'id="bell"' in owner_client(make["link"]).get("/app").text
+
+
+def test_the_system_works_out_the_price_and_the_deposit(admin):
+    out = make_company(admin, "Blue Wave Yachts", "boats")
+    cid = out["id"]
+    q = tool(admin, cid, "get_quote", item="55ft Yacht", quantity=3)
+    assert q["ok"] and q["total"] == 2700 and q["deposit"] == 1350 and "900 per hour x 3 = AED 2,700" in q["say"] and "50%" in q["say"]
+    assert "at least 2 hours" in tool(admin, cid, "get_quote", item="55ft Yacht", quantity=1)["problem"]
+    assert not tool(admin, cid, "get_quote", item="zzzz")["ok"]
+    owner = owner_client(out["link"])
+    a = owner.get("/api/automation").json()["automation"]
+    assert a["deposit_percent"] == 50 and a["alert_on"] is True
+    a["deposit_percent"] = 0
+    assert owner.put("/api/automation", json=a).status_code == 200
+    assert "deposit" not in tool(admin, cid, "get_quote", item="Speed boat", quantity=2)
+    hotel = make_company(admin, "Palm Hotel", "hotel")
+    night = tool(admin, hotel["id"], "get_quote", item="Family suite", quantity=3)
+    assert night["total"] == 2340 and "deposit" not in night
+
+
+def test_an_email_campaign_goes_once_to_people_with_an_email_and_counts_who_opened(admin, monkeypatch):
+    from app import jobs, reports
+
+    out = make_company(admin, "Glow Salon", "salon")
+    owner = owner_client(out["link"])
+    body = {"channel": "email", "name": "Eid", "subject": "{name}, a gift from {business}", "body": "Hi {name},\n\nCome back to {business} <now>.", "when": "now"}
+    assert owner.post("/api/campaigns", json=body).status_code == 409        # email is not set up
+    sent = []
+    monkeypatch.setattr(reports, "mail_ready", lambda: True)
+    monkeypatch.setattr(reports, "send_mail", lambda to, subject, html: sent.append((to, subject, html)) or True)
+    people = owner.get("/api/contacts").json()["contacts"]
+    owner.patch(f"/api/contacts/{people[0]['id']}", json={"name": people[0]["name"], "phone": people[0]["phone"], "email": "noura@mail.test"})
+    owner.patch(f"/api/contacts/{people[1]['id']}", json={"name": people[1]["name"], "phone": people[1]["phone"], "email": "emma@mail.test"})
+    owner.patch(f"/api/contacts/{people[1]['id']}", json={"no_marketing": True})
+    assert owner.post("/api/campaigns/count", json={"channel": "email"}).json()["people"] == 1
+    assert owner.post("/api/campaigns", json={**body, "body": "x"}).status_code == 422
+
+    made = owner.post("/api/campaigns", json={**body, "when": "best"}).json()
+    assert made["people"] == 1 and made["send_at"]
+    assert jobs.run_automations()["campaign"] == 0 and sent == []              # it waits for its time
+    now = owner.post("/api/campaigns", json=body).json()
+    assert now["send_at"] is None
+    assert jobs.run_automations()["campaign"] == 1 and jobs.run_automations()["campaign"] == 0
+    to, subject, html = sent[0]
+    first = people[0]["name"].split()[0]
+    assert to == ["noura@mail.test"] and subject == f"{first}, a gift from Glow Salon" and "&lt;now&gt;" in html and "Reply STOP" in html
+    picture = html.split('src="https://crm.test')[1].split('"')[0]
+    admin.get(picture)
+    admin.get(picture)                                                         # the same person twice is one open
+    row = next(c for c in owner.get("/api/campaigns").json()["campaigns"] if c["id"] == now["id"])
+    assert (row["channel"], row["sent"], row["opens"], row["status"]) == ("email", 1, 1, "done")
+    assert admin.get("/oc/1-0000.gif").status_code == 200
+
+
+def test_the_receipt_is_sent_to_the_customer_and_owners_get_an_alert(admin, monkeypatch):
+    import time
+
+    from app import reports
+    out = make_company(admin, "Sea Tours", "travel", demo=False, email="boss@seatours.test")
+    cid = out["id"]
+    sent = []
+    monkeypatch.setattr(reports, "mail_ready", lambda: True)
+    monkeypatch.setattr(reports, "send_mail", lambda to, subject, html: sent.append((to, subject, html)) or True)
+    company = company_row(cid)
+    day = open_day(company, 2).isoformat()
+    first = tool(admin, cid, "check_availability", day=day)["open_times"][0]
+    made = tool(admin, cid, "book", name="Lucas Meyer", phone="0505550155", day=day, time=first, service="Evening desert safari", email="lucas@mail.test")
+    assert made["waiting"]
+    for _ in range(40):
+        if sent:
+            break
+        time.sleep(0.05)
+    assert sent and sent[0][0] == ["boss@seatours.test"] and sent[0][1].startswith("Waiting for your OK") and "/app" in sent[0][2]
+
+    # the summary goes by email when there is no WhatsApp and no chat
+    assert admin.post(f"/admin/companies/{cid}/open", json={}).status_code == 200     # the admin looks at this company
+    r = admin.post(f"/api/bookings/{made['booking_id']}/receipt/send", json={})
+    assert r.status_code == 200 and r.json()["told"] == "email"
+    assert sent[-1][0] == ["lucas@mail.test"] and "/r/" in sent[-1][2] and "booking summary" in sent[-1][1]
+    page = sent[-1][2].split('href="https://crm.test')[1].split('"')[0]
+    assert "Sea Tours" in admin.get(page).text
+
+
+def test_the_dashboard_has_the_rest_of_the_buttons(admin):
+    js = admin.get("/static/app.js").text
+    for words in ("New email campaign", "Send receipt", "deposit_percent", "alert_on", "Notification.requestPermission"):
+        assert words in js

@@ -453,3 +453,36 @@ def book_rental(db: Session, company: Company, *, name: str, phone: str, car: st
                 "say": f"Request saved: {name}, {item.title} from {day_said(a)} to {day_said(b)}, {_rent_price(company, item, days)}." + ASK_FIRST}
     crm.log(db, company.id, contact.id, "booking", f"Rental booked: {item.title}, {day_said(a)} to {day_said(b)} (by {source}).")
     return {"ok": True, "booking_id": row.id, "say": f"Booked: {name}, {item.title} from {day_said(a)} to {day_said(b)}, {_rent_price(company, item, days)}. Pick-up at 10 AM."}
+
+
+# ------------------------------------------------------------------ a price worked out by the system, never by the AI
+
+def quote(db: Session, company: Company, what: str, quantity: float = 1) -> dict:
+    """Price x quantity (hours, nights, days, people), and the deposit if the business asks for one."""
+    item = find_item(db, company, what)
+    if item is None:
+        return {"ok": False, "problem": f"I could not find that {niche(company.niche).item.lower()}. Call search_items first."}
+    if not item.price:
+        return {"ok": False, "problem": f"{item.title} has no fixed price. Say the team will send the price, and note it with request_callback."}
+    try:
+        n = float(quantity or 1)
+    except (TypeError, ValueError):
+        n = 1.0
+    n = max(1.0, min(n, 10000.0))
+    note = (item.price_note or "").strip()
+    low = re.search(r"\d+", str((item.details or {}).get("minimum", "")))
+    if low and "hour" in note and n < int(low.group()):
+        return {"ok": False, "problem": f"{item.title} is booked for at least {low.group()} hours. Ask if {low.group()} hours is fine."}
+    total = round(item.price * n)
+    cur = company.currency
+    times = f"{n:g}"
+    say = f"{item.title}: {cur} {item.price:,} {note} x {times} = {cur} {total:,}." if note and note != "from" else f"{item.title}: {cur} {total:,}."
+    if note == "from":
+        say = f"{item.title}: from {cur} {total:,}. The team confirms the final price."
+    share = int((company.automation or {}).get("deposit_percent", niche(company.niche).deposit_percent) or 0)
+    out = {"ok": True, "item": item.title, "total": total, "currency": cur}
+    if 0 < share < 100:
+        out["deposit"] = round(total * share / 100)
+        say += f" Deposit to secure it: {share}% = {cur} {out['deposit']:,}; the rest is paid later."
+    out["say"] = say + " Give these numbers as they are; do not change them."
+    return out

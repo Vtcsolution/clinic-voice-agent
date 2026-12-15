@@ -684,6 +684,10 @@ function bookingActions(b) {
       h("small", { class: "muted" }, `${S.me.company.agent_name} tells the customer your answer.`)) : null,
     h("div", { class: "row-btns", style: "justify-content:flex-start" },
       b.receipt ? h("a", { class: "btn", href: b.receipt, target: "_blank", rel: "noopener" }, b.deposit === "paid" ? "Receipt" : "Summary to print") : null,
+      b.receipt && b.contact_id ? btn(b.deposit === "paid" ? "Send receipt" : "Send summary", async () => {
+        try { const r = await api(`/api/bookings/${b.id}/receipt/send`, "POST"); flash(`Sent (${r.told}).`); } catch (e) { flash(e.message, true); }
+      }) : null,
+      b.receipt ? btn("Copy link", () => copy(location.origin + b.receipt, "Link copied.")) : null,
       b.contact_id ? h("a", { class: "btn", href: `#contact/${b.contact_id}`, onclick: () => $("dialog").close() }, "Open contact") : null,
       b.phone ? h("a", { class: "btn", href: waLink(b.phone), target: "_blank" }, "WhatsApp") : null,
       btn("Mark done", () => go("done", "Marked done."), ""), btn("No-show", () => go("no_show", "Marked no-show.")),
@@ -1170,23 +1174,50 @@ PAGES.campaigns = async (v) => {
   const d = await api("/api/campaigns");
   const owner = S.me.user.role !== "staff";
   v.title = "Campaigns";
-  v.sub = "One WhatsApp message to many people: an offer, a new listing, Ramadan hours, a win-back.";
-  if (owner) v.actions = [btn("New campaign", () => campaignDialog(d.whatsapp), "primary")];
+  v.sub = "One WhatsApp message or one email to many people: an offer, a new listing, Ramadan hours, a win-back.";
+  if (owner) v.actions = [btn("New email campaign", () => emailCampaignDialog(d.mail)), btn("New WhatsApp campaign", () => campaignDialog(d.whatsapp), "primary")];
   const st = { sending: ["Sending", "follow_up"], done: ["Sent", "ok"], stopped: ["Stopped", ""] };
   v.body = [
-    d.whatsapp ? null : h("div", { class: "demo-band" }, "Connect WhatsApp in Settings to send campaigns."),
+    d.whatsapp ? null : h("div", { class: "demo-band" }, "Connect WhatsApp in Settings to send WhatsApp campaigns. Email campaigns work without it."),
     h("div", { class: "card tablewrap" }, d.campaigns.length ? h("table", { class: "t" },
-      h("thead", {}, h("tr", {}, ...["Campaign", "Template", "People", "Sent", "Failed", "", ""].map((x) => h("th", {}, x)))),
+      h("thead", {}, h("tr", {}, ...["Campaign", "Message", "People", "Sent", "Opened", "Failed", "", ""].map((x) => h("th", {}, x)))),
       h("tbody", {}, ...d.campaigns.map((c) => h("tr", {},
-        h("td", {}, h("b", {}, c.name), h("div", { class: "muted small" }, when(c.at))), h("td", { class: "small" }, c.template),
-        h("td", {}, c.total), h("td", {}, c.sent), h("td", {}, c.failed || ""), h("td", {}, pill(...(st[c.status] || [c.status, ""]))),
+        h("td", {}, h("b", {}, c.name), h("div", { class: "muted small" }, when(c.at))), h("td", { class: "small" }, pill(c.channel === "email" ? "Email" : "WhatsApp"), " ", c.channel === "email" ? c.subject : c.template,
+          c.send_at && c.status === "sending" && !c.sent ? h("div", { class: "muted" }, `Goes ${when(c.send_at)}`) : null),
+        h("td", {}, c.total), h("td", {}, c.sent), h("td", {}, c.channel === "email" ? `${c.opens}${c.sent ? ` (${Math.round((c.opens / c.sent) * 100)}%)` : ""}` : ""), h("td", {}, c.failed || ""), h("td", {}, pill(...(st[c.status] || [c.status, ""]))),
         h("td", {}, owner && c.status === "sending" ? btn("Stop", () => act(() => api(`/api/campaigns/${c.id}/stop`, "POST"), "Stopped."), "small danger") : null)))))
       : h("div", { class: "blank" }, "No campaign yet.")),
     panel("Good to know", h("div", { class: "soft small", style: "display:grid;gap:6px" },
       h("span", {}, "WhatsApp only allows an approved template for a message you start. Make it in Meta Business (WhatsApp Manager, Message templates) with two values: {{1}} the first name, {{2}} your business name."),
       h("span", {}, "Messages go out between 9 AM and 8 PM, a few at a time. People who wrote STOP never get one."),
-      h("span", {}, "Every reply lands in the Inbox and the AI agent answers it.")))];
+      h("span", {}, "Every reply lands in the Inbox and the AI agent answers it."),
+      h("span", {}, "Email: goes to people who have an email address. Opened is a hint, not proof: some mail apps hide it and some load it by themselves.")))];
 };
+
+function emailCampaignDialog(ready) {
+  if (!ready) return flash("Email sending is not set up yet (Connections, Email).", true);
+  const count = h("span", { class: "muted small" }, "");
+  const seg = (f) => ({ channel: "email", stage: f.stage.value, lead_status: f.lead_status.value, source: f.source.value, quiet_days: Number(f.quiet_days.value || 0), visited: f.visited.checked });
+  const form = dialog("New email campaign", [
+    field("Name (only you see it)", input("name", "", { required: true, placeholder: "Eid offer" })),
+    field("Subject", input("subject", "", { required: true, maxlength: 200, placeholder: "{name}, a small gift from {business}" })),
+    field("Message", h("textarea", { name: "body", required: true, style: "min-height:160px", placeholder: "Hi {name},\n\n..." }), "Words filled in: {name} {business} {agent}. An empty line starts a new paragraph."),
+    field("When", select("when", [["best", "At the best time (Tuesday to Thursday, 10 AM UAE)"], ["now", "Now"]], "best")),
+    h("h3", { class: "h" }, "Who gets it"),
+    h("div", { class: "grid3" }, field("Stage", select("stage", [["", "Any stage"], ...stages().map((s) => [s.key, s.label])], "")),
+      field("Lead", select("lead_status", [["", "Any"], ["hot", "Hot"], ["follow_up", "Follow up"], ["cold", "Cold"]], "")),
+      field("Came from", select("source", [["", "Anywhere"], ...Object.entries(SOURCE)], ""))),
+    h("div", { class: "grid2" }, field("Quiet for at least (days)", input("quiet_days", "", { type: "number", min: 0 })),
+      h("label", { class: "check" }, h("input", { type: "checkbox", name: "visited" }), "Only people who visited before")),
+    h("div", { class: "row-btns", style: "justify-content:flex-start" }, btn("Count the people", async () => {
+      try { const o = await api("/api/campaigns/count", "POST", seg(form)); count.textContent = `${o.people} ${tr("people will get it.")}`; } catch (e) { flash(e.message, true); }
+    }, "small"), count),
+  ], async (val, f) => {
+    const out = await api("/api/campaigns", "POST", { channel: "email", name: val.name, subject: val.subject, body: val.body, when: val.when, segment: seg(f) });
+    flash(out.send_at ? `${out.people} people. It goes by itself ${when(out.send_at)}.` : `Sending to ${out.people} people.`);
+    await render();
+  }, "Start");
+}
 
 function campaignDialog(connected) {
   if (!connected) return flash("Connect WhatsApp in Settings first.", true);
@@ -1250,12 +1281,15 @@ PAGES.automation = async (v) => {
         "Values: {{1}} first name, {{2}} what they came for, {{3}} business name.")]),
     panel("6. Deposits and payments", [
       field("Your payment link", input("payment_link", a.payment_link, { placeholder: "https://..." }),
-        "A link from your payment provider. The AI agents send it when a customer asks to pay or a deposit is needed. Mark a deposit paid on the booking.")]),
+        "A link from your payment provider. The AI agents send it when a customer asks to pay or a deposit is needed. Mark a deposit paid on the booking."),
+      field("Deposit (% of the price)", input("deposit_percent", a.deposit_percent || 0, { type: "number", min: 0, max: 100 }),
+        "0 = no deposit. The system works out every total and deposit from your prices; the AI never does the sum itself.")]),
     panel("Confirm before it is booked", [
       on("confirm_first", `Every ${w.booking.toLowerCase()} the AI takes is only a request. It waits on the Overview for your Confirmed or Not available, and the AI never promises a date.`, a.confirm_first),
       field("Message when you press Confirmed", text("confirm_text", a.confirm_text), "Words filled in: {name} {what} {day} {time}. Your payment link is added when one is set."),
       field("Message when you press Not available", text("decline_text", a.decline_text))]),
-    panel("7. Weekly report", [on("report_on", "Email the owners the results every Monday morning", a.report_on),
+    panel("7. Weekly report and alerts", [on("report_on", "Email the owners the results every Monday morning", a.report_on),
+      on("alert_on", "Email the owners at once when a request waits for an OK or a customer wants a call back", a.alert_on !== false),
       d.mail ? null : h("small", { class: "muted" }, "Email sending is not set up on the server yet.")]),
     owner ? h("div", { class: "row-btns" }, h("button", { type: "submit", class: "btn primary" }, "Save automations")) : null);
   form.onsubmit = async (e) => {
@@ -1264,7 +1298,8 @@ PAGES.automation = async (v) => {
     const followups = steps.map((_, i) => ({ hours: Number(val[`s_hours_${i}`] || 0), text: (val[`s_text_${i}`] || "").trim(), template: (val[`s_template_${i}`] || "").trim() }))
       .filter((s) => s.hours >= 1 && s.text.length > 1);
     const body = { followups };
-    for (const k of ["lead_reply_on", "lead_call", "missed_on", "followups_on", "review_on", "recall_on", "report_on", "confirm_first"]) body[k] = !!val[k];
+    for (const k of ["lead_reply_on", "lead_call", "missed_on", "followups_on", "review_on", "recall_on", "report_on", "confirm_first", "alert_on"]) body[k] = !!val[k];
+    body.deposit_percent = Math.max(0, Math.min(100, Number(val.deposit_percent || 0)));
     for (const k of ["lead_text", "lead_template", "missed_text", "missed_template", "review_text", "review_template", "review_url", "recall_text", "recall_template", "payment_link", "confirm_text", "decline_text"]) body[k] = (val[k] || "").trim();
     await act(() => api("/api/automation", "PUT", body), "Saved.");
   };
@@ -1439,6 +1474,11 @@ async function checkBell() {
     if (localStorage.getItem(bellKey()) === null) localStorage.setItem(bellKey(), d.last);   // the first visit: old news does not ring
     if (BELL.heard !== null && d.last > BELL.heard) {
       ring();
+      try {
+        if (window.Notification && Notification.permission === "granted" && document.hidden && d.items[0]) {
+          new Notification(`${d.items[0].contact || "New"} - ${S.me.company.name}`, { body: d.items[0].text, tag: "crm-bell" });
+        }
+      } catch { /* phones without page notifications: the bell and the email alert still work */ }
       if (["", "#overview"].includes(location.hash) && !$("dialog").open) render();
     }
     BELL.heard = d.last;
@@ -1449,6 +1489,7 @@ $("bell-icon").replaceChildren(icon("bell"));
 $("bell").addEventListener("click", (e) => {
   e.stopPropagation();
   const box = $("notices");
+  try { if (window.Notification && Notification.permission === "default") Notification.requestPermission(); } catch { /* not supported */ }
   drawBell();
   box.hidden = !box.hidden;
   $("bell").setAttribute("aria-expanded", String(!box.hidden));

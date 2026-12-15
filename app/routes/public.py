@@ -346,6 +346,16 @@ def email_opened(ref: str, db: Session = Depends(db_session)) -> Response:
     return Response(content=GIF, media_type="image/gif", headers={"Cache-Control": "no-store"})
 
 
+@router.get("/oc/{ref}.gif")
+def campaign_opened(ref: str, db: Session = Depends(db_session)) -> Response:
+    from .. import campaigns
+
+    sid = unsign("csend", ref)
+    if sid:
+        campaigns.opened(db, sid)
+    return Response(content=GIF, media_type="image/gif", headers={"Cache-Control": "no-store"})
+
+
 @router.get("/r/{ref}")
 def receipt(ref: str, db: Session = Depends(db_session)) -> HTMLResponse:
     from ..schedule import day_said, parse_time, said
