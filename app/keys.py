@@ -38,6 +38,10 @@ GROUPS = [
      "where": "Paste one payment link per plan from your payment provider. Fill only the plans you sell.",
      "fields": [("PAY_LINK_STARTER", "Starter plan link", False, False), ("PAY_LINK_GROWTH", "Growth plan link", False, False),
                 ("PAY_LINK_PRO", "Pro plan link", False, False)]},
+    {"key": "website", "name": "Greatodeal website",
+     "what": "When a business says yes on a call from the website, the website asks this CRM to make its demo and emails the login.",
+     "where": "Make up a long password (30 letters and numbers or more). Type the same one on the website: Call agent, Demo CRM.",
+     "fields": [("PARTNER_KEY", "Shared key", True, True)]},
 ]
 NAMES = {f[0] for g in GROUPS for f in g["fields"]}
 

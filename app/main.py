@@ -17,7 +17,7 @@ from . import jobs, keys
 from .config import settings
 from .db import session
 from .models import User
-from .routes import admin, auth, desk, hooks, prospects, public
+from .routes import admin, auth, desk, hooks, partner, prospects, public
 from .security import hash_password
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -70,6 +70,6 @@ async def headers(request: Request, call_next):
     return response
 
 
-for r in (public.router, auth.router, desk.router, admin.router, prospects.router, hooks.router):
+for r in (public.router, auth.router, desk.router, admin.router, prospects.router, hooks.router, partner.router):
     app.include_router(r)
 app.mount("/static", StaticFiles(directory=WEB / "assets"), name="static")

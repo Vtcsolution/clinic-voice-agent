@@ -56,6 +56,8 @@ class Settings:
     # pay links shown on the Plan page, one per plan
     pay_links: dict
     meta_pixel_id: str
+    # the Greatodeal website asks for demos with this shared key (routes/partner.py)
+    partner_key: str
 
 
 def settings() -> Settings:
@@ -87,4 +89,5 @@ def settings() -> Settings:
         smtp_from=_get("SMTP_FROM") or _get("SMTP_USER"),
         pay_links={k: _get(f"PAY_LINK_{k.upper()}") for k in ("starter", "growth", "pro")},
         meta_pixel_id=_get("META_PIXEL_ID"),
+        partner_key=_get("PARTNER_KEY"),
     )
