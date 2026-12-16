@@ -293,6 +293,7 @@ async function render() {
   $("page").replaceChildren(...[view.body].flat());
   if (S.shown !== page) {            // a new page slides in; the same page redrawn after a click stays still
     S.shown = page;
+    if (S.me.company?.is_demo) api("/api/seen", "POST", { page }).catch(() => {});
     $("page").classList.remove("enter"); void $("page").offsetWidth; $("page").classList.add("enter");
     countUp();
   }
@@ -1436,7 +1437,7 @@ PAGES.plan = async (v) => {
   const p = d.plan;
   v.title = "Plan";
   v.sub = p.key === "trial" ? `Free trial: ${p.trial_days_left} days left.` : p.key === "ended" ? "The plan has ended. The AI agents are paused until it is renewed."
-    : p.key === "demo" ? "This is a demo. Pick a plan to make it your real workspace." : `${p.label}${p.paid_until ? ", paid until " + p.paid_until : ""}.`;
+    : p.key === "demo" ? "This is a demo. Ask for a plan to make it your real workspace." : `${p.label}${p.paid_until ? ", paid until " + p.paid_until : ""}.`;
   const bar = (label, used, limit) => h("div", { class: "st" }, h("span", {}, label),
     h("div", { class: "track" }, h("div", { class: `fill ${used >= limit ? "full" : ""}`, style: `width:${Math.min(100, limit ? (used / limit) * 100 : 100)}%` })),
     h("span", { class: "n" }, `${used} / ${limit}`));
@@ -1446,13 +1447,14 @@ PAGES.plan = async (v) => {
     p.calls_ok && p.chats_ok ? null : h("div", { class: "demo-band" }, "A limit is reached. The AI agents pause for the part that is used up; your team can still answer by hand. Upgrade to continue."),
     h("div", { class: "plans" }, ...d.plans.map((x) => h("div", { class: `panel plan ${x.key === p.key ? "on" : ""}` },
       h("h2", {}, x.label, x.key === p.key ? pill("Your plan", "ok") : null),
-      h("div", { class: "price" }, h("b", {}, `${d.currency} ${x.price}`), h("span", { class: "muted" }, " a month")),
+      x.price == null ? null : h("div", { class: "price" }, h("b", {}, `${d.currency} ${x.price}`), h("span", { class: "muted" }, " a month")),
       h("div", { class: "soft small", style: "display:grid;gap:4px;margin:10px 0" },
         h("span", {}, `${x.call_minutes} AI call minutes a month`), h("span", {}, `${x.ai_replies.toLocaleString()} AI chat replies a month`), h("span", {}, `${x.users} people`),
         h("span", {}, "WhatsApp, website chat, Messenger and Instagram"), h("span", {}, "All automations and reports")),
       x.pay_link ? h("a", { class: "btn primary", href: x.pay_link, target: "_blank", rel: "noopener" }, "Pay for this plan")
-        : h("a", { class: "btn", href: `mailto:${d.contact_email || ""}?subject=${encodeURIComponent(x.label + " plan for " + S.me.company.name)}` }, "Ask for this plan")))),
-    h("p", { class: "muted small" }, "After you pay, the plan is switched on by our team, usually the same day.")];
+        : h("a", { class: "btn", href: `mailto:${d.contact_email || ""}?subject=${encodeURIComponent(x.label + " plan for " + S.me.company.name)}`,
+          onclick: () => { if (p.key === "demo") api("/api/seen", "POST", { plan: x.key }).catch(() => {}); } }, "Ask for this plan")))),
+    h("p", { class: "muted small" }, p.key === "demo" ? "Ask for a plan and our team sends you the price for your business." : "After you pay, the plan is switched on by our team, usually the same day.")];
 };
 
 // ---------------------------------------------------------------- find businesses (platform admin)

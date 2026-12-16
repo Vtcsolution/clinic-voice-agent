@@ -185,6 +185,10 @@ def record(db: Session, company: Company, event: str, call: dict) -> None:
         row.recording_url = call.get("recording_url") or row.recording_url
     if first_end:
         _missed(db, company, row)
+        if row.direction == "web" and not (call.get("metadata") or {}).get("look"):
+            from . import trail
+
+            trail.note(db, company, "call", f"Talked to the AI voice agent for {row.duration_sec or 0} seconds")
     if event != "call_analyzed":
         return
     a = call.get("call_analysis") or {}

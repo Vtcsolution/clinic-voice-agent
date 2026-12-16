@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import demo, keys, panels, voice
+from .. import demo, keys, panels, trail, voice
 from ..config import settings
 from ..deps import db_session
 from ..models import Company, Item, User
@@ -171,7 +171,7 @@ def open_link(company_id: int, db: Session = Depends(db_session)) -> dict:
     u = db.scalar(select(User).where(User.company_id == c.id, User.role == "owner").order_by(User.id))
     if u is None:
         raise HTTPException(status_code=404, detail="That demo has no login.")
-    return {"ok": True, "link": f"{settings().public_base_url}/go/{demo.magic_link(db, u, 'demo', days=1)}"}
+    return {"ok": True, "link": f"{settings().public_base_url}/go/{demo.magic_link(db, u, 'look', days=1)}"}
 
 
 @router.post("/demo", dependencies=[Depends(key_ok)])
@@ -227,3 +227,11 @@ def make_demo(body: DemoIn, db: Session = Depends(db_session)) -> dict:
     base = settings().public_base_url
     return {"ok": True, "id": company.id, "made": made, "niche": company.niche, "link": f"{base}/go/{token}", "login": f"{base}/login",
             "page": f"{base}/c/{company.slug}", "email": email, "password": password, "days": demo.DEMO_DAYS, "site": read}
+
+
+@router.get("/activity", dependencies=[Depends(key_ok)])
+def activity(after: int = 0, db: Session = Depends(db_session)) -> dict:
+    """What the people of the demos did since the event numbered `after`: the website asks every minute and tells its admin."""
+    events = trail.since(db, max(0, after))
+    return {"ok": True, "events": events, "last": events[-1]["id"] if events else max(0, after)}
+

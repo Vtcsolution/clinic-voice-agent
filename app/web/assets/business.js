@@ -129,7 +129,8 @@ setInterval(async () => {
 
 // ---------------------------------------------------------------- start
 try {
-  const r = await fetch(`/api/public/business/${encodeURIComponent(slug)}`);
+  const team = new URLSearchParams(location.search).get("team") ? "?team=1" : "";     // our own team looking: not counted as the business
+  const r = await fetch(`/api/public/business/${encodeURIComponent(slug)}${team}`);
   if (!r.ok) throw new Error("This page does not exist.");
   cfg = await r.json();
   document.title = `${cfg.name}: talk to ${cfg.agent}`;

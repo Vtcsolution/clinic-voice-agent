@@ -125,3 +125,63 @@ def test_a_demo_outside_the_uae_speaks_of_its_own_place_money_and_clock_and_neve
     for n in NICHES.values():
         voice = prompts.voice_prompt(n)
         assert "UAE" not in voice and "dirham" not in voice and "{{business_time}}" in voice and "{{current_time}}" not in voice
+
+
+def test_the_website_learns_what_a_business_does_in_its_demo_and_a_demo_shows_no_prices(admin):
+    from fastapi.testclient import TestClient
+
+    from app import voice
+    from app.db import session
+    from app.main import app
+
+    chrome = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"}
+    local = TestClient(app, base_url="http://127.0.0.1:8300", client=("127.0.0.1", 50000))
+    made = local.post("/api/partner/demo", json={**ASK, "website": ""}).json()
+    slug = made["page"].rsplit("/", 1)[1]
+    assert local.get("/api/partner/activity").json() == {"ok": True, "events": [], "last": 0}
+
+    # our own team looks at it from the website's admin: nothing is counted, in the dashboard or on the page
+    team = TestClient(app, base_url="https://testserver", headers=chrome)
+    look = local.post(f"/api/partner/demos/{made['id']}/open").json()["link"]
+    assert team.get(look.replace("https://crm.test", ""), follow_redirects=False).headers["location"] == "/app"
+    team.post("/api/seen", json={"page": "inbox"})
+    cfg = team.get(f"/api/public/business/{slug}").json()
+    assert cfg["voice"]["metadata"]["look"] == "1"
+    team.post(f"/chat/{cfg['chat_key']}/send", json={"visitor": "t" * 32, "text": "just testing"})
+    fresh = TestClient(app, base_url="https://testserver", headers=chrome)
+    assert fresh.get(f"/api/public/business/{slug}?team=1").json()["voice"]["metadata"]["look"] == "1"
+    fresh.get(f"/api/public/business/{slug}")                                  # the mark stays on that browser
+    with session() as db:
+        voice.record(db, company_row(made["id"]), "call_ended", {"call_id": "w0", "call_type": "web_call", "start_timestamp": 0, "end_timestamp": 9000, "metadata": {"look": "1"}})
+    assert local.get("/api/partner/activity").json()["events"] == []
+
+    # the business itself
+    them = TestClient(app, base_url="https://testserver", headers=chrome)
+    assert them.get(made["link"].replace("https://crm.test", ""), follow_redirects=False).status_code == 303
+    them.post("/api/seen", json={"page": "inbox"})
+    them.post("/api/seen", json={"page": "inbox"})                             # again within half an hour: said once
+    them.post("/api/seen", json={"page": "nonsense"})
+    them.post("/api/seen", json={"plan": "growth"})
+    page = them.get(f"/api/public/business/{slug}").json()
+    assert "look" not in page["voice"]["metadata"]
+    them.post(f"/chat/{page['chat_key']}/send", json={"visitor": "v" * 32, "text": "Does AXA cover laser?"})
+    with session() as db:
+        voice.record(db, company_row(made["id"]), "call_ended", {"call_id": "w1", "call_type": "web_call", "start_timestamp": 0, "end_timestamp": 42000})
+    again = TestClient(app, base_url="https://testserver", headers=chrome)
+    assert again.post("/auth/login", json={"email": made["email"], "password": made["password"]}).status_code == 200
+
+    out = local.get("/api/partner/activity").json()
+    assert [(e["kind"], e["text"]) for e in out["events"]] == [
+        ("signin", "Opened the demo with the one-click link"), ("page", "Opened the page: Inbox"), ("plan", "Asked for the Growth plan"),
+        ("agents", "Opened their AI agents page"), ("chat", 'Wrote to the AI in the chat: "Does AXA cover laser?"'),
+        ("call", "Talked to the AI voice agent for 42 seconds"), ("signin", "Signed in with the email and password")]
+    assert all(e["demo"] == made["id"] and e["at"] for e in out["events"]) and out["last"] == out["events"][-1]["id"]
+    assert local.get(f"/api/partner/activity?after={out['last']}").json()["events"] == []
+    assert TestClient(app, base_url="https://testserver").get("/api/partner/activity").status_code == 503
+
+    # a demo's Plan page: the plans, with no price and no pay link
+    plan = them.get("/api/plan").json()
+    assert "price" not in plan["plan"] and [x["price"] for x in plan["plans"]] == [None, None, None] and all(x["pay_link"] == "" for x in plan["plans"])
+    js = admin.get("/static/app.js").text
+    assert "x.price == null ? null" in js and "Ask for a plan to make it your real workspace" in js
+

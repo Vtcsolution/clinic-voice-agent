@@ -7,7 +7,7 @@ import csv
 import io
 from datetime import date, datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
@@ -19,7 +19,7 @@ from ..deps import Me, db_session, member, no_cross_site, owner
 from ..models import Activity, AdCost, Appointment, Broadcast, Call, Company, Contact, Conversation, Item, Message, Task, User
 from ..niches import niche
 from ..security import aware, encrypt
-from .. import campaigns, demo, reports
+from .. import campaigns, demo, reports, trail
 
 router = APIRouter(prefix="/api", dependencies=[Depends(no_cross_site)])
 
@@ -444,7 +444,7 @@ class SendIn(BaseModel):
 
 
 @router.post("/inbox/{conv_id}/send")
-def send(conv_id: int, body: SendIn, me: Me = Depends(member), db: Session = Depends(db_session)) -> dict:
+def send(conv_id: int, body: SendIn, request: Request, me: Me = Depends(member), db: Session = Depends(db_session)) -> dict:
     """A person writes. The AI stops answering this chat until it is handed back."""
     c = me.company
     v = _get(db, Conversation, conv_id, c)
@@ -459,6 +459,7 @@ def send(conv_id: int, body: SendIn, me: Me = Depends(member), db: Session = Dep
     chat.add(db, v, "staff", body.text.strip(), external_id=ext if v.channel != "web" else "", status=status)
     v.ai_on = False
     v.unread = 0
+    trail.note(db, c, "reply", f"Answered a chat by hand in the Inbox: {trail.said(body.text)}", request)
     return {"ok": True}
 
 
@@ -929,11 +930,31 @@ def set_spend(body: SpendIn, me: Me = Depends(member), db: Session = Depends(db_
     return {"ok": True}
 
 
+class SeenIn(BaseModel):
+    page: str = Field(default="", max_length=30)
+    plan: str = Field(default="", max_length=30)
+
+
+@router.post("/seen")
+def seen(body: SeenIn, request: Request, me: Me = Depends(member), db: Session = Depends(db_session)) -> dict:
+    """The dashboard says which page was opened. Kept only for demos, so the team knows what the business looked at."""
+    if body.plan and body.plan in plans.PAID:
+        trail.note(db, me.company, "plan", f"Asked for the {plans.PLANS[body.plan]['label']} plan", request, once=True)
+    elif body.page in trail.PAGES:
+        trail.note(db, me.company, "page", f"Opened the page: {trail.PAGES[body.page]}", request, once=True)
+    return {"ok": True}
+
+
 @router.get("/plan")
 def get_plan(me: Me = Depends(member), db: Session = Depends(db_session)) -> dict:
-    links = settings().pay_links
-    return {"plan": plans.state(db, me.company),
-            "plans": [{"key": k, **{x: plans.PLANS[k][x] for x in ("label", "price", "call_minutes", "ai_replies", "users")}, "pay_link": links.get(k, "")}
+    """The plans. A demo is shown no prices and no pay links: the business asks, and the team sends the price."""
+    links, demo_ws = settings().pay_links, bool(me.company.is_demo)
+    state = plans.state(db, me.company)
+    if demo_ws:
+        state = {k: v for k, v in state.items() if k != "price"}
+    return {"plan": state,
+            "plans": [{"key": k, **{x: plans.PLANS[k][x] for x in ("label", "call_minutes", "ai_replies", "users")},
+                       "price": None if demo_ws else plans.PLANS[k]["price"], "pay_link": "" if demo_ws else links.get(k, "")}
                       for k in plans.PAID], "currency": "AED", "contact_email": settings().contact_email}
 
 

@@ -366,6 +366,16 @@ class Prospect(Base):
     created_at: Mapped[datetime] = _created()
 
 
+class DemoEvent(Base):
+    """One thing the people of a demo did in it (signed in, opened a page, chatted, called). The Greatodeal website reads these."""
+    __tablename__ = "demo_events"
+    id: Mapped[int] = _id()
+    company_id: Mapped[int] = _company()
+    kind: Mapped[str] = mapped_column(String(12))                    # signin | page | agents | chat | call | reply | plan
+    text: Mapped[str] = mapped_column(String(400), default="")
+    created_at: Mapped[datetime] = _created()
+
+
 class Visit(Base):
     """Someone opened a demo: when, from where, on what."""
     __tablename__ = "visits"

@@ -41,6 +41,10 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
     if user is None or not user.active or not user.password_hash or not check_password(body.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Wrong email or password.")
     start_session(db, response, user)
+    if user.company_id:
+        from .. import trail
+
+        trail.note(db, db.get(Company, user.company_id), "signin", "Signed in with the email and password", request)
     return {"ok": True, "go": "/app"}
 
 
@@ -67,11 +71,14 @@ def magic(token: str, request: Request, db: Session = Depends(db_session)):
         return RedirectResponse("/login?expired=1", status_code=303)
     link.opened += 1
     link.last_opened_at = datetime.now(timezone.utc)
-    if link.purpose == "demo" and user.company_id:
-        from .. import visits
+    from .. import trail, visits
 
+    if link.purpose == "demo" and user.company_id and not request.cookies.get(trail.LOOK):
         visits.record(db, request, db.get(Company, user.company_id), "dashboard")
-    page = RedirectResponse("/app#welcome" if link.opened == 1 else "/app", status_code=303)
+        trail.note(db, db.get(Company, user.company_id), "signin", "Opened the demo with the one-click link", request)
+    page = RedirectResponse("/app#welcome" if link.opened == 1 and link.purpose != "look" else "/app", status_code=303)
+    if link.purpose == "look":       # our own team looking at a demo: this browser is not counted as the business
+        trail.mark_ours(page)
     start_session(db, page, user)
     return page
 
