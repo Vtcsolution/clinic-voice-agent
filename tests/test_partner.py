@@ -99,3 +99,29 @@ def test_the_website_on_the_same_server_needs_no_key_and_runs_the_engine_from_it
     real = admin.post("/admin/companies", json={"name": "Real Co", "niche": "salon", "demo": False, "owner_email": "boss@real.example"}).json()
     assert local.put(f"/api/partner/demos/{real['id']}/train", json={"brief": "x"}).status_code == 404
     assert local.post(f"/api/partner/demos/{real['id']}/open").status_code == 404
+
+
+def test_a_demo_outside_the_uae_speaks_of_its_own_place_money_and_clock_and_never_of_sample_services(admin):
+    from fastapi.testclient import TestClient
+
+    from app import prompts
+    from app.db import session
+    from app.main import app
+    from app.models import Company, Item
+    from app.niches import NICHES
+    from sqlalchemy import select
+
+    local = TestClient(app, base_url="http://127.0.0.1:8300", client=("127.0.0.1", 50000))
+    made = local.post("/api/partner/demo", json={**ASK, "website": ""}).json()
+    with session() as db:
+        c = db.get(Company, made["id"])
+        # its website was not read: no made-up services, prices or staff are left for the assistant to say
+        assert db.scalars(select(Item).where(Item.company_id == c.id)).all() == [] and c.resources == [] and c.knowledge == ""
+        chat = prompts.chat_prompt(c, "web", "Monday")
+        assert "UAE" not in chat and "AED" not in chat and "dirham" not in chat
+        assert "City: Etobicoke" in chat and "Prices are in CAD" in chat
+        said = prompts.voice_variables(c)
+        assert said["business_time"] and "Etobicoke" in said["business_facts"]
+    for n in NICHES.values():
+        voice = prompts.voice_prompt(n)
+        assert "UAE" not in voice and "dirham" not in voice and "{{business_time}}" in voice and "{{current_time}}" not in voice

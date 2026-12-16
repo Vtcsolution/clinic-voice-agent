@@ -67,7 +67,7 @@ def to_text(page: str) -> str:
     return "\n".join(x for x in lines if x)[:MAX_TEXT]
 
 
-ASK = """Below is the text of the website of "{name}", a {business} in the UAE. Read it and answer with ONE JSON object and nothing else:
+ASK = """Below is the text of the website of "{name}", a {business}. Read it and answer with ONE JSON object and nothing else:
 
 {{
   "address": "street address or empty",
@@ -78,7 +78,7 @@ ASK = """Below is the text of the website of "{name}", a {business} in the UAE. 
   "knowledge": "facts customers ask about: location, parking, payment, insurance, policies, delivery, offers. Plain sentences, one per line."
 }}
 
-Rules: use only what the text says. price is a whole number in AED without symbols (0 if not shown). price_note is one of "", "from", "per year", "per month", "per day", "per session".
+Rules: use only what the text says. price is a whole number in {currency} without symbols (0 if not shown). price_note is one of "", "from", "per year", "per month", "per day", "per session".
 minutes is the length of a booking when the site says it. details may use these keys only: {detail_keys}.
 
 WEBSITE TEXT:
@@ -92,7 +92,7 @@ def extract(company: Company, text: str, client=None) -> dict:  # noqa: ANN001
 
         client = anthropic.Anthropic(api_key=settings().anthropic_api_key, max_retries=2, timeout=120)
     prompt = ASK.format(name=company.name, business=n.business, resources=n.resources.lower(), items=n.items.lower(),
-                        detail_keys=", ".join(f["key"] for f in n.item_fields), text=text)
+                        detail_keys=", ".join(f["key"] for f in n.item_fields), text=text, currency=company.currency or "AED")
     r = client.messages.create(model=settings().chat_model, max_tokens=8000, messages=[{"role": "user", "content": prompt}])
     words = "".join(b.text for b in r.content if b.type == "text")
     m = re.search(r"\{.*\}", words, flags=re.S)

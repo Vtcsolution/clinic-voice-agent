@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from .. import demo, keys, panels, voice
 from ..config import settings
 from ..deps import db_session
-from ..models import Company, User
+from ..models import Company, Item, User
 from ..niches import NICHES
 from ..security import hash_password
 
@@ -198,19 +198,30 @@ def make_demo(body: DemoIn, db: Session = Depends(db_session)) -> dict:
         if body.city.strip():
             company.city = body.city.strip()
         demo.seed(db, company)
+        # The sample services, prices, staff and policies of the niche would be said to callers as if they were this
+        # business's own. They go; only what its own website says comes back. With nothing read, the assistant takes
+        # the details and says the team will confirm.
+        for item in list(db.scalars(select(Item).where(Item.company_id == company.id))):
+            db.delete(item)
+        company.resources, company.knowledge = [], ""
+        db.flush()
         if body.website.strip():
             from .. import site_import
 
             try:
                 with db.begin_nested():
                     read = site_import.read_into(db, company, body.website.strip())
-            except Exception as exc:  # noqa: BLE001  the demo is still made, with sample data
+            except Exception as exc:  # noqa: BLE001  the demo is still made
                 read = {"error": str(exc)[:200]}
         user = demo.add_user(db, company, email, body.contact_name or "Owner", "owner", hash_password(password))
     else:
         user.password_hash, user.active = hash_password(password), True
     if body.brief.strip():
         company.brief = body.brief.strip()
+    if made and not (read and read.get("hours")):
+        # the niche's usual hours stand in so bookings can be tried; they are not this business's real ones
+        company.brief = (company.brief + "\nThe opening hours in the facts are a stand-in for this demo. If someone asks when you are open, "
+                         "say the team will confirm the exact hours; you can still offer the times the booking tool returns.").strip()
     company.panels = panels.clean(body.panels)
     token = demo.magic_link(db, user, "demo", days=demo.DEMO_DAYS)
     base = settings().public_base_url

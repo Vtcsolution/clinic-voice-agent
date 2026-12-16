@@ -73,7 +73,7 @@ REAL_ESTATE = Niche(
         _f("bathrooms", "Bathrooms"), _f("size_sqft", "Size (sq ft)"), _f("ref", "Reference"), _f("status", "Ready or off-plan"),
     ],
     hours=_hours(WEEK[:6], ("09:00", "19:00")), slot_minutes=60,
-    agent_job=("You answer enquiries for a real estate agency in the UAE. You help people find a property to buy or rent, "
+    agent_job=("You answer enquiries for a real estate agency. You help people find a property to buy or rent, "
                "answer questions about the listed properties, and book viewings with an agent."),
     qualify=("Learn, one question at a time: buy or rent, the area they like, property type and bedrooms, budget, "
              "when they want to move in, and for buyers whether it is cash or mortgage."),
@@ -126,7 +126,7 @@ CLINIC = Niche(
                     _f("dob", "Date of birth"), _f("emirates_id_last4", "Emirates ID (last 4)")],
     item_fields=[_f("department", "Department"), _f("doctor", "Doctor")],
     hours={**_hours(WEEK[:5], ("09:00", "13:00"), ("16:00", "21:00")), "5": [["09:00", "14:00"]]}, slot_minutes=30,
-    agent_job=("You are the receptionist of a medical clinic in the UAE. You book, move and cancel appointments, "
+    agent_job=("You are the receptionist of a medical clinic. You book, move and cancel appointments, "
                "and answer simple questions about the clinic, its doctors and treatments."),
     qualify="Learn, one question at a time: what the visit is for, whether they have been before, a preferred doctor, and their insurance.",
     rules=("Never give medical advice, a diagnosis, or say which medicine to take: the doctor will go over that at the visit. "
@@ -170,7 +170,7 @@ SALON = Niche(
     contact_fields=[_f("stylist", "Favourite stylist"), _f("hair", "Hair or skin notes"), _f("birthday", "Birthday"), _f("allergies", "Allergies")],
     item_fields=[_f("for", "Ladies / gents / all")],
     hours=_hours(WEEK, ("10:00", "22:00")), slot_minutes=30,
-    agent_job=("You take bookings for a beauty salon and spa in the UAE: hair, nails, facials, massage, lashes and brows. "
+    agent_job=("You take bookings for a beauty salon and spa: hair, nails, facials, massage, lashes and brows. "
                "You book, move and cancel appointments and answer questions about services and prices."),
     qualify="Learn, one question at a time: which service, a favourite stylist if any, and the day and time that suits them.",
     rules=("Only offer services and prices that search_items returns. Never promise a result of a treatment. "
@@ -209,10 +209,10 @@ CARS = Niche(
     item_fields=[_f("purpose", "Sale or rent"), _f("make", "Make"), _f("model", "Model"), _f("year", "Year"),
                  _f("km", "Kilometres"), _f("specs", "Specs", "GCC / US / EU")],
     hours=_hours(WEEK[:6], ("09:00", "21:00")), slot_minutes=60,
-    agent_job=("You answer enquiries for a car dealership and rental company in the UAE. You help people buy, rent or lease a car, "
+    agent_job=("You answer enquiries for a car dealership and rental company. You help people buy, rent or lease a car, "
                "answer questions about the cars in stock, and book test drives or rental pick-ups."),
     qualify=("Learn, one question at a time: buy, rent or lease; which car or type; budget; for rentals the dates; "
-             "and whether they hold a UAE driving licence or are visiting."),
+             "and whether they hold a local driving licence or are visiting."),
     rules=("Only talk about cars that search_items returns; never invent stock, prices or specs. "
            "Never promise finance approval, insurance terms or a trade-in value: the sales advisor confirms those."),
     hot="a test drive or pick-up was booked, or they want to buy or rent soon with a clear budget",
@@ -253,7 +253,7 @@ SERVICES = Niche(
     contact_fields=[_f("company", "Their company"), _f("need", "What they need"), _f("budget", "Budget (AED)"), _f("timeline", "When they want to start")],
     item_fields=[_f("includes", "What is included")],
     hours=_hours(WEEK[:5], ("09:00", "18:00")), slot_minutes=30,
-    agent_job=("You answer enquiries for a service company in the UAE. You explain the services and prices from the list, "
+    agent_job=("You answer enquiries for a service company. You explain the services and prices from the list, "
                "find out what the customer needs, and book a meeting or a call with the team."),
     qualify="Learn, one question at a time: what they need, their company, their budget, and when they want to start.",
     rules=("Only talk about services and prices that search_items returns. Never promise a result, a discount or a delivery date: "

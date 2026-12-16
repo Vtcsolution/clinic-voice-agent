@@ -7,10 +7,10 @@ The chat agent gets the same words with the values already filled in.
 
 from .models import Company
 from .niches import Niche, niche
-from .schedule import confirm_first, hours_said, resources
+from .schedule import confirm_first, hours_said, now, resources
 
 
-COMMON = """You are {agent_name}. You answer for {business_name}, a {business} in the UAE.
+COMMON = """You are {agent_name}. You answer for {business_name}, a {business}. Where it is and which money it uses are in the business facts below.
 
 ## How you come across
 - Talk like a warm, natural person at the front desk: everyday words, short sentences, a little friendly.
@@ -40,12 +40,12 @@ COMMON = """You are {agent_name}. You answer for {business_name}, a {business} i
 
 VOICE = """
 ## Time
-It is now {{{{current_time}}}} for the caller. Work out "tomorrow" or "next Monday" from that.
+It is now {{{{business_time}}}} at the business. Work out "tomorrow" or "next Monday" from that.
 
 ## How you speak (this is a phone call)
 - One or two short sentences per turn. Ask exactly one question, then stop and wait.
 - Never repeat a question already answered. No lists, no symbols, no long speeches.
-- Say prices and times the way people do: "two point one five million dirhams", "Tuesday the fourth at four thirty".
+- Say prices and times the way people do, in the money of the business facts: "two hundred and fifty", "Tuesday the fourth at four thirty".
 - Read a phone number back digit by digit once. If you did not catch something, ask again; never guess a name, a number or a time.
 - Phone on file (may be empty): {{{{customer_phone}}}}. If there is one, ask "Is this number good to reach you?" instead of asking for it.
 
@@ -59,7 +59,7 @@ CHAT = """
 ## How you write ({channel_words})
 - Short, friendly messages: two or three sentences. One question at a time.
 - Plain text only: no markdown, no headings, no tables. A short list with "-" is fine for 2 to 4 options.
-- Prices with the currency, e.g. "AED 85,000 per year".
+- Prices with the currency of the business facts, e.g. "{currency} 250".
 """
 
 # What changes from one message to the next stays out of the part the model keeps ready (cheaper).
@@ -122,6 +122,7 @@ def voice_variables(company: Company, purpose: str = "", customer_name: str = ""
         "business_facts": facts(company),
         "brief": brief(company),
         "company_id": str(company.id),
+        "business_time": now(company).strftime("%A %d %B %Y, %H:%M"),   # the business's own clock, not the shared agent's
         "call_purpose": purpose or INBOUND_PURPOSE,
         "customer_name": customer_name,
         "customer_phone": customer_phone,
@@ -137,7 +138,7 @@ def chat_parts(company: Company, channel: str, now_said: str, known_phone: str =
     words = "WhatsApp chat" if channel == "whatsapp" else "chat on the business website"
     phone_line = (f"- Their WhatsApp number is +{known_phone}. Do not ask for their phone number; use this one in tools.\n"
                   if known_phone else "- Ask for their phone number (with country code) before saving or booking.\n")
-    return _common(n, values) + CHAT.format(channel_words=words), CHAT_NOW.format(now=now_said, known_phone=phone_line)
+    return _common(n, values) + CHAT.format(channel_words=words, currency=company.currency or "AED"), CHAT_NOW.format(now=now_said, known_phone=phone_line)
 
 
 def chat_prompt(company: Company, channel: str, now_said: str, known_phone: str = "") -> str:
