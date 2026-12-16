@@ -1,17 +1,19 @@
 """The Greatodeal website asks for a ready demo: a business said yes on the phone, so its own
 workspace is made here, trained with what is known about it, with a login (email and password)
-the website then emails to it. Only a caller that knows the shared key (PARTNER_KEY) is answered."""
+the website then emails to it. The website runs everything from its own admin: demos, their training,
+the keys of this engine. Answered: the website on the same server (a direct local call, never one that
+came through the web server), or a caller that knows the shared key (PARTNER_KEY)."""
 
 import hmac
 import secrets
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import demo, panels
+from .. import demo, keys, panels, voice
 from ..config import settings
 from ..deps import db_session
 from ..models import Company, User
@@ -50,7 +52,17 @@ def niche_for(kind: str, wanted: str = "") -> str:
     return next((key for key, hints in NICHE_WORDS if any(h in words for h in hints)), "services")
 
 
-def key_ok(x_partner_key: str = Header(default="")) -> None:
+def is_local(request: Request) -> bool:
+    """A call made on the server itself, straight to this program. Anything from outside passes the web
+    server first, which always adds the visitor's address to the request, so it never counts as local."""
+    host = request.client.host if request.client else ""
+    passed_on = any(request.headers.get(h) for h in ("x-forwarded-for", "x-real-ip", "forwarded"))
+    return host in ("127.0.0.1", "::1") and not passed_on
+
+
+def key_ok(request: Request, x_partner_key: str = Header(default="")) -> None:
+    if is_local(request):
+        return
     want = settings().partner_key
     if not want:
         raise HTTPException(status_code=503, detail="The website connection is not set up: add its key on Connections.")
@@ -82,9 +94,84 @@ def _zone(name: str) -> str:
         return ""
 
 
+# what the website may set from its own admin: the chat AI and the voice platform
+OPEN_GROUPS = ("chat", "voice")
+
+
+def _status(db: Session) -> dict:
+    s = settings()
+    agents = sum(1 for n in NICHES.values() if voice.stored(db, voice.agent_key(n.key)))
+    return {"ok": True, "brand": s.brand, "chat": bool(s.anthropic_api_key), "voice_key": bool(s.retell_api_key), "voice_public_key": bool(s.retell_public_key),
+            "voice_agents": agents, "voice_agents_of": len(NICHES), "voice": bool(s.retell_api_key and s.retell_public_key) and agents == len(NICHES),
+            "demos": db.scalar(select(func.count(Company.id)).where(Company.is_demo.is_(True))) or 0, "base": s.public_base_url}
+
+
 @router.get("/ping", dependencies=[Depends(key_ok)])
-def ping() -> dict:
-    return {"ok": True, "brand": settings().brand}
+def ping(db: Session = Depends(db_session)) -> dict:
+    return _status(db)
+
+
+class KeysIn(BaseModel):
+    values: dict[str, str] = Field(default_factory=dict)
+
+
+@router.put("/connections/{key}", dependencies=[Depends(key_ok)])
+def save_connection(key: str, body: KeysIn, db: Session = Depends(db_session)) -> dict:
+    """The chat AI key or the voice platform keys, typed on the website's admin. Empty fields are left as they are."""
+    if key not in OPEN_GROUPS:
+        raise HTTPException(status_code=404, detail="No such connection.")
+    keys.save(db, key, {k: str(v)[:400] for k, v in body.values.items()})
+    return _status(db)
+
+
+@router.post("/voice/setup", dependencies=[Depends(key_ok)])
+def setup_voice(db: Session = Depends(db_session)) -> dict:
+    """Makes (or updates) the call agents on the voice platform, one per kind of business."""
+    try:
+        voice.setup_agents()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    db.expire_all()
+    return _status(db)
+
+
+class TrainIn(BaseModel):
+    brief: str = Field(default="", max_length=6000)
+    agent_name: str = Field(default="", max_length=60)
+
+
+def _demo(db: Session, company_id: int) -> Company:
+    c = db.get(Company, company_id)
+    if c is None or not c.is_demo:
+        raise HTTPException(status_code=404, detail="No such demo.")
+    return c
+
+
+@router.get("/demos/{company_id}", dependencies=[Depends(key_ok)])
+def one_demo(company_id: int, db: Session = Depends(db_session)) -> dict:
+    c = _demo(db, company_id)
+    return {"ok": True, "id": c.id, "name": c.name, "niche": c.niche, "brief": c.brief or "", "agent_name": c.agent_name,
+            "page": f"{settings().public_base_url}/c/{c.slug}"}
+
+
+@router.put("/demos/{company_id}/train", dependencies=[Depends(key_ok)])
+def train(company_id: int, body: TrainIn, db: Session = Depends(db_session)) -> dict:
+    """What the demo's agents know about the business. Works at once: the next chat message and the next call use it."""
+    c = _demo(db, company_id)
+    c.brief = body.brief.strip()
+    if body.agent_name.strip():
+        c.agent_name = body.agent_name.strip()[:60]
+    return {"ok": True, "brief": c.brief, "agent_name": c.agent_name}
+
+
+@router.post("/demos/{company_id}/open", dependencies=[Depends(key_ok)])
+def open_link(company_id: int, db: Session = Depends(db_session)) -> dict:
+    """A one-click link into the demo's dashboard, for the website's admin to look at it (one day)."""
+    c = _demo(db, company_id)
+    u = db.scalar(select(User).where(User.company_id == c.id, User.role == "owner").order_by(User.id))
+    if u is None:
+        raise HTTPException(status_code=404, detail="That demo has no login.")
+    return {"ok": True, "link": f"{settings().public_base_url}/go/{demo.magic_link(db, u, 'demo', days=1)}"}
 
 
 @router.post("/demo", dependencies=[Depends(key_ok)])

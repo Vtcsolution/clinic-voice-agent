@@ -55,3 +55,47 @@ def test_the_kind_of_business_picks_the_niche():
     assert [niche_for(k) for k in ("Dental practices", "law firms", "Salons and spas", "real estate agencies", "plumbers", "")] == \
         ["clinic", "services", "salon", "real_estate", "home", "services"]
     assert niche_for("anything", "boats") == "boats"
+
+
+def test_the_website_on_the_same_server_needs_no_key_and_runs_the_engine_from_its_own_admin(admin, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app import voice
+    from app.main import app
+
+    monkeypatch.setenv("RETELL_API_KEY", "")
+    monkeypatch.setenv("RETELL_PUBLIC_KEY", "")
+    outside = TestClient(app, base_url="https://testserver")
+    local = TestClient(app, base_url="http://127.0.0.1:8300", client=("127.0.0.1", 50000))
+    assert outside.get("/api/partner/ping").status_code == 503
+    # a call that passed the web server carries the visitor's address: never local, whatever it claims
+    assert local.get("/api/partner/ping", headers={"X-Forwarded-For": "203.0.113.9"}).status_code == 503
+    assert local.get("/api/partner/ping", headers={"X-Real-IP": "203.0.113.9"}).status_code == 503
+
+    status = local.get("/api/partner/ping").json()
+    assert status["ok"] is True and status["chat"] is False and status["voice"] is False and status["demos"] == 0
+
+    # the keys are typed on the website's admin; only the chat and voice ones can be set this way
+    r = local.put("/api/partner/connections/voice", json={"values": {"RETELL_API_KEY": "key_from_site", "RETELL_PUBLIC_KEY": "public_from_site"}})
+    assert r.status_code == 200 and r.json()["voice_key"] is True and r.json()["voice_public_key"] is True and r.json()["voice"] is False
+    assert local.put("/api/partner/connections/chat", json={"values": {"ANTHROPIC_API_KEY": "sk-test"}}).json()["chat"] is True
+    assert local.put("/api/partner/connections/email", json={"values": {"SMTP_HOST": "x"}}).status_code == 404
+    monkeypatch.setattr(voice, "setup_agents", lambda: (_ for _ in ()).throw(RuntimeError("The voice platform said no.")))
+    assert local.post("/api/partner/voice/setup").status_code == 409
+
+    made = local.post("/api/partner/demo", json={**ASK, "website": ""}).json()
+    assert made["made"] is True
+    assert local.get("/api/partner/ping").json()["demos"] == 1
+    assert "after-hours" in local.get(f"/api/partner/demos/{made['id']}").json()["brief"]
+    r = local.put(f"/api/partner/demos/{made['id']}/train", json={"brief": "Closed on Sundays. Always offer the Tuesday clinic.", "agent_name": "Maya"})
+    assert r.status_code == 200
+    c = company_row(made["id"])
+    assert c.brief.startswith("Closed on Sundays") and c.agent_name == "Maya"
+    link = local.post(f"/api/partner/demos/{made['id']}/open").json()["link"]
+    viewer = TestClient(app, base_url="https://testserver")
+    assert viewer.get(link.replace("https://crm.test", ""), follow_redirects=False).status_code == 303
+    assert viewer.get("/auth/me").json()["company"]["name"] == "Etobicoke Smiles"
+    # a real company is never reachable this way
+    real = admin.post("/admin/companies", json={"name": "Real Co", "niche": "salon", "demo": False, "owner_email": "boss@real.example"}).json()
+    assert local.put(f"/api/partner/demos/{real['id']}/train", json={"brief": "x"}).status_code == 404
+    assert local.post(f"/api/partner/demos/{real['id']}/open").status_code == 404
