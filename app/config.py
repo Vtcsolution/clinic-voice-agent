@@ -31,6 +31,7 @@ class Settings:
     admin_email: str
     admin_password: str
     contact_email: str
+    contact_whatsapp: str
     # voice platform
     retell_api_key: str
     retell_public_key: str
@@ -70,6 +71,7 @@ def settings() -> Settings:
         admin_email=_get("ADMIN_EMAIL").lower(),
         admin_password=_get("ADMIN_PASSWORD"),
         contact_email=_get("CONTACT_EMAIL"),
+        contact_whatsapp="".join(ch for ch in (_get("CONTACT_WHATSAPP") or "923011060841") if ch.isdigit()),
         retell_api_key=_get("RETELL_API_KEY"),
         retell_public_key=_get("RETELL_PUBLIC_KEY"),
         retell_model=_get("RETELL_MODEL", "gpt-4.1"),

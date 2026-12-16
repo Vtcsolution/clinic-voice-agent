@@ -22,6 +22,14 @@ PLANS: dict[str, dict] = {
     "pro": {"label": "Pro", "price": 1999, "call_minutes": 1000, "ai_replies": 20000, "users": 20},
     "ended": {"label": "Ended", "price": 0, "call_minutes": 0, "ai_replies": 0, "users": 20},
 }
+# What each plan does, in plain words, for the Plan page. A higher plan has everything of the one before it.
+_BASE = ["The AI answers your calls and chats, day and night", "It books sessions and appointments into your calendar", "Reminders before every booking, so fewer no-shows",
+         "Follow-up with every lead until they answer", "WhatsApp, website chat, Messenger and Instagram in one inbox", "Every call recorded, with a summary and a lead score"]
+_AUTO = ["Auto call: the AI calls your new leads by itself", "Follow-up calls and messages go out by themselves", "Campaigns to your contacts on WhatsApp", "Reports: which ad or source brings paying customers"]
+_FIND = ["We find new companies and customers for you, with their contact details, automatically", "The AI calls them, explains your offer and books a session with you",
+         "Missed and cold leads are called again at the best time", "Your own set-up and training by our team"]
+FEATURES = {"starter": _BASE, "growth": _BASE + _AUTO, "pro": _BASE + _AUTO + _FIND}
+
 PAID = ("starter", "growth", "pro")
 
 

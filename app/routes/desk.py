@@ -933,13 +933,17 @@ def set_spend(body: SpendIn, me: Me = Depends(member), db: Session = Depends(db_
 class SeenIn(BaseModel):
     page: str = Field(default="", max_length=30)
     plan: str = Field(default="", max_length=30)
+    by: str = Field(default="", max_length=12)          # whatsapp | email
 
 
 @router.post("/seen")
 def seen(body: SeenIn, request: Request, me: Me = Depends(member), db: Session = Depends(db_session)) -> dict:
     """The dashboard says which page was opened. Kept only for demos, so the team knows what the business looked at."""
-    if body.plan and body.plan in plans.PAID:
-        trail.note(db, me.company, "plan", f"Asked for the {plans.PLANS[body.plan]['label']} plan", request, once=True)
+    by = {"whatsapp": " on WhatsApp", "email": " by email"}.get(body.by, "")
+    if body.plan == "quick":
+        trail.note(db, me.company, "plan", f"Pressed quick contact{by} on the Plan page", request, once=True)
+    elif body.plan and body.plan in plans.PAID:
+        trail.note(db, me.company, "plan", f"Asked for the {plans.PLANS[body.plan]['label']} plan{by}", request, once=True)
     elif body.page in trail.PAGES:
         trail.note(db, me.company, "page", f"Opened the page: {trail.PAGES[body.page]}", request, once=True)
     return {"ok": True}
@@ -953,7 +957,8 @@ def get_plan(me: Me = Depends(member), db: Session = Depends(db_session)) -> dic
     if demo_ws:
         state = {k: v for k, v in state.items() if k != "price"}
     return {"plan": state,
-            "plans": [{"key": k, **{x: plans.PLANS[k][x] for x in ("label", "call_minutes", "ai_replies", "users")},
+            "whatsapp": settings().contact_whatsapp,
+            "plans": [{"key": k, **{x: plans.PLANS[k][x] for x in ("label", "call_minutes", "ai_replies", "users")}, "features": plans.FEATURES[k],
                        "price": None if demo_ws else plans.PLANS[k]["price"], "pay_link": "" if demo_ws else links.get(k, "")}
                       for k in plans.PAID], "currency": "AED", "contact_email": settings().contact_email}
 

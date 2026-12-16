@@ -161,7 +161,7 @@ def test_the_website_learns_what_a_business_does_in_its_demo_and_a_demo_shows_no
     them.post("/api/seen", json={"page": "inbox"})
     them.post("/api/seen", json={"page": "inbox"})                             # again within half an hour: said once
     them.post("/api/seen", json={"page": "nonsense"})
-    them.post("/api/seen", json={"plan": "growth"})
+    them.post("/api/seen", json={"plan": "growth", "by": "whatsapp"})
     page = them.get(f"/api/public/business/{slug}").json()
     assert "look" not in page["voice"]["metadata"]
     them.post(f"/chat/{page['chat_key']}/send", json={"visitor": "v" * 32, "text": "Does AXA cover laser?"})
@@ -172,7 +172,7 @@ def test_the_website_learns_what_a_business_does_in_its_demo_and_a_demo_shows_no
 
     out = local.get("/api/partner/activity").json()
     assert [(e["kind"], e["text"]) for e in out["events"]] == [
-        ("signin", "Opened the demo with the one-click link"), ("page", "Opened the page: Inbox"), ("plan", "Asked for the Growth plan"),
+        ("signin", "Opened the demo with the one-click link"), ("page", "Opened the page: Inbox"), ("plan", "Asked for the Growth plan on WhatsApp"),
         ("agents", "Opened their AI agents page"), ("chat", 'Wrote to the AI in the chat: "Does AXA cover laser?"'),
         ("call", "Talked to the AI voice agent for 42 seconds"), ("signin", "Signed in with the email and password")]
     assert all(e["demo"] == made["id"] and e["at"] for e in out["events"]) and out["last"] == out["events"][-1]["id"]
@@ -183,5 +183,8 @@ def test_the_website_learns_what_a_business_does_in_its_demo_and_a_demo_shows_no
     plan = them.get("/api/plan").json()
     assert "price" not in plan["plan"] and [x["price"] for x in plan["plans"]] == [None, None, None] and all(x["pay_link"] == "" for x in plan["plans"])
     js = admin.get("/static/app.js").text
-    assert "x.price == null ? null" in js and "Ask for a plan to make it your real workspace" in js
+    assert plan["whatsapp"] == "923011060841" and len(plan["plans"][2]["features"]) > len(plan["plans"][0]["features"])
+    assert any("find new companies" in f for f in plan["plans"][2]["features"]) and any("Auto call" in f for f in plan["plans"][1]["features"])
+    assert "Ask on WhatsApp" in js and "Ask by email" in js and "see-plans" in js and "Ask for a plan to make it your real workspace" in js
+    assert "see-pulse" in admin.get("/static/ui.css").text
 

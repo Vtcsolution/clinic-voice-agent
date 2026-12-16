@@ -247,7 +247,8 @@ function drawShell() {
   if (c?.is_demo) {
     bands.push(h("div", { class: "demo-band" },
       h("span", {}, `This is a demo with sample data. Talk to ${c.agent_name}, the AI agent, on `, h("a", { href: `/c/${c.slug}`, target: "_blank" }, "your AI agents page"),
-        ": every call and chat lands here."), h("a", { class: "btn small", href: `/c/${c.slug}`, target: "_blank" }, "Try the AI agents")));
+        ": every call and chat lands here."), h("span", { class: "row-btns" }, h("a", { class: "btn small", href: `/c/${c.slug}`, target: "_blank" }, "Try the AI agents"),
+        h("a", { class: "btn small see-plans", href: "#plan" }, icon("star"), "See plans"))));
   }
   $("bands").replaceChildren(...bands);
 }
@@ -1435,26 +1436,46 @@ PAGES.automation = async (v) => {
 PAGES.plan = async (v) => {
   const d = await api("/api/plan");
   const p = d.plan;
+  const demo = p.key === "demo";
+  const name = S.me.company.name;
   v.title = "Plan";
   v.sub = p.key === "trial" ? `Free trial: ${p.trial_days_left} days left.` : p.key === "ended" ? "The plan has ended. The AI agents are paused until it is renewed."
-    : p.key === "demo" ? "This is a demo. Ask for a plan to make it your real workspace." : `${p.label}${p.paid_until ? ", paid until " + p.paid_until : ""}.`;
+    : demo ? "This is a demo. Ask for a plan to make it your real workspace." : `${p.label}${p.paid_until ? ", paid until " + p.paid_until : ""}.`;
   const bar = (label, used, limit) => h("div", { class: "st" }, h("span", {}, label),
     h("div", { class: "track" }, h("div", { class: `fill ${used >= limit ? "full" : ""}`, style: `width:${Math.min(100, limit ? (used / limit) * 100 : 100)}%` })),
     h("span", { class: "n" }, `${used} / ${limit}`));
+  // the message that reaches us: who they are, the plan, and the things they ticked
+  const words = (x, wanted) => x
+    ? `Hello, this is ${name}. I tried the demo and I want the ${x.label} plan.\n\nWhat I want:\n${wanted.map((w) => "- " + w).join("\n")}\n\nPlease contact me with the price.`
+    : `Hello, this is ${name}. I tried the demo and I have a question about the plans.`;
+  const ask = (x, card) => {
+    const wanted = () => (card?.querySelector("input") ? [...card.querySelectorAll("input:checked")].map((i) => i.value) : (x?.features || []));
+    const go = (by, link) => (e) => { e.currentTarget.href = link(); api("/api/seen", "POST", { plan: x ? x.key : "quick", by }).catch(() => {}); };
+    const subject = x ? `${x.label} plan for ${name}` : `A question about the plans, ${name}`;
+    return h("div", { class: "ask" },
+      d.whatsapp ? h("a", { class: "btn wa", href: "#", target: "_blank", rel: "noopener", onclick: go("whatsapp", () => waLink(d.whatsapp, words(x, wanted()))) }, icon("chat"), x ? "Ask on WhatsApp" : "Quick contact on WhatsApp") : null,
+      d.contact_email ? h("a", { class: "btn", href: "#", onclick: go("email", () => `mailto:${d.contact_email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(words(x, wanted()))}`) }, icon("send"), x ? "Ask by email" : "Email us") : null);
+  };
+  const card = (x) => {
+    const priced = x.price != null;
+    const list = h("div", { class: "wants" }, ...(x.features || []).map((f) => priced ? h("span", { class: "want" }, icon("check"), h("span", {}, f))
+      : h("label", { class: "want" }, h("input", { type: "checkbox", value: f, checked: true }), h("span", {}, f))));
+    const el = h("div", { class: `panel plan ${x.key === p.key ? "on" : ""}` },
+      h("h2", {}, x.label, x.key === p.key ? pill("Your plan", "ok") : null),
+      priced ? h("div", { class: "price" }, h("b", {}, `${d.currency} ${x.price}`), h("span", { class: "muted" }, " a month")) : null,
+      h("div", { class: "soft small", style: "margin:8px 0" }, `${x.call_minutes} AI call minutes, ${x.ai_replies.toLocaleString()} AI chat replies, ${x.users} people, every month`),
+      priced ? null : h("div", { class: "muted small" }, "Untick what you do not need. Your message tells us what you want."), list);
+    el.append(x.pay_link ? h("a", { class: "btn primary", href: x.pay_link, target: "_blank", rel: "noopener" }, "Pay for this plan") : ask(x, el));
+    return el;
+  };
   v.body = [
+    demo ? h("div", { class: "panel quick" }, h("div", {}, h("b", {}, "Want this for your business?"),
+      h("div", { class: "muted small" }, "Message us and we answer fast with the price for your business.")), ask(null, null)) : null,
     panel("This month", h("div", { class: "funnel" }, bar("AI call minutes", p.used.call_minutes, p.limits.call_minutes),
       bar("AI chat replies", p.used.ai_replies, p.limits.ai_replies), bar("People", p.used.users, p.limits.users))),
     p.calls_ok && p.chats_ok ? null : h("div", { class: "demo-band" }, "A limit is reached. The AI agents pause for the part that is used up; your team can still answer by hand. Upgrade to continue."),
-    h("div", { class: "plans" }, ...d.plans.map((x) => h("div", { class: `panel plan ${x.key === p.key ? "on" : ""}` },
-      h("h2", {}, x.label, x.key === p.key ? pill("Your plan", "ok") : null),
-      x.price == null ? null : h("div", { class: "price" }, h("b", {}, `${d.currency} ${x.price}`), h("span", { class: "muted" }, " a month")),
-      h("div", { class: "soft small", style: "display:grid;gap:4px;margin:10px 0" },
-        h("span", {}, `${x.call_minutes} AI call minutes a month`), h("span", {}, `${x.ai_replies.toLocaleString()} AI chat replies a month`), h("span", {}, `${x.users} people`),
-        h("span", {}, "WhatsApp, website chat, Messenger and Instagram"), h("span", {}, "All automations and reports")),
-      x.pay_link ? h("a", { class: "btn primary", href: x.pay_link, target: "_blank", rel: "noopener" }, "Pay for this plan")
-        : h("a", { class: "btn", href: `mailto:${d.contact_email || ""}?subject=${encodeURIComponent(x.label + " plan for " + S.me.company.name)}`,
-          onclick: () => { if (p.key === "demo") api("/api/seen", "POST", { plan: x.key }).catch(() => {}); } }, "Ask for this plan")))),
-    h("p", { class: "muted small" }, p.key === "demo" ? "Ask for a plan and our team sends you the price for your business." : "After you pay, the plan is switched on by our team, usually the same day.")];
+    h("div", { class: "plans" }, ...d.plans.map(card)),
+    h("p", { class: "muted small" }, demo ? "Pick a plan, press WhatsApp or email, and our team contacts you back." : "After you pay, the plan is switched on by our team, usually the same day.")].filter(Boolean);
 };
 
 // ---------------------------------------------------------------- find businesses (platform admin)

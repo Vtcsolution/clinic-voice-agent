@@ -208,6 +208,24 @@ h2.h, h3.h { font-size: 15px; margin: 18px 0 8px; }
 .plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; margin: 16px 0; }
 .plan.on { border-color: var(--brand); box-shadow: 0 0 0 2px var(--brand-tint); }
 .plan .price b { font-size: 26px; letter-spacing: -0.02em; }
+.plan { display: flex; flex-direction: column; }
+.plan .wants { display: grid; gap: 7px; margin: 10px 0 14px; font-size: 14px; flex: 1; align-content: start; }
+.plan .want { display: flex; gap: 8px; align-items: flex-start; cursor: default; }
+.plan label.want { cursor: pointer; }
+.plan .want input { width: 17px; height: 17px; margin-top: 2px; accent-color: var(--brand); flex: none; }
+.plan .want svg { width: 16px; height: 16px; margin-top: 2px; color: var(--brand); flex: none; }
+.ask { display: flex; gap: 8px; flex-wrap: wrap; }
+.ask .btn { display: inline-flex; align-items: center; gap: 7px; }
+.btn.wa { background: #1faa59; border-color: #1faa59; color: #fff; }
+.btn.wa:hover { background: #178a47; border-color: #178a47; }
+.panel.quick { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+/* "See plans" in the demo band: a soft pulse and a light that runs across, so the eye finds it */
+.btn.see-plans { position: relative; overflow: hidden; display: inline-flex; align-items: center; gap: 6px; background: var(--brand); border-color: var(--brand); color: #fff; font-weight: 700;
+  animation: see-pulse 1.8s ease-in-out infinite; }
+.btn.see-plans svg { width: 15px; height: 15px; }
+.btn.see-plans::after { content: ""; position: absolute; top: 0; bottom: 0; left: -60%; width: 45%; background: linear-gradient(100deg, transparent, rgba(255, 255, 255, .55), transparent); animation: see-shine 2.6s ease-in-out infinite; }
+@keyframes see-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(14, 111, 99, .45); transform: scale(1); } 50% { box-shadow: 0 0 0 9px rgba(14, 111, 99, 0); transform: scale(1.05); } }
+@keyframes see-shine { 0%, 55% { left: -60%; } 100% { left: 130%; } }
 .step { align-items: start; padding-top: 10px; border-top: 1px dashed var(--line); margin-top: 10px; }
 .demo-form { padding: 22px; display: grid; gap: 12px; align-content: start; }
 .demo-form b { font-size: 18px; }
