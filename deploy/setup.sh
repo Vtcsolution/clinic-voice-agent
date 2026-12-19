@@ -30,7 +30,7 @@ if [ ! -f .env ]; then
   put SECRET_KEY "$(python3 -c "import secrets; print(secrets.token_urlsafe(48))")"
   put PUBLIC_BASE_URL "https://crm.greatodeal.tech"
   put ADMIN_EMAIL "$ADMIN"
-  put ADMIN_PASSWORD "Crm-$(python3 -c "import secrets; print(secrets.randbelow(900000) + 100000)")"
+  put ADMIN_PASSWORD "$(python3 -c "import secrets; print(secrets.token_urlsafe(18))")"
   put CONTACT_EMAIL "$ADMIN"
   put CHAT_MODEL "claude-haiku-5-5"
   echo "Made .env with a new database password and a new admin login."
