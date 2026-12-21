@@ -84,6 +84,8 @@ class DemoIn(BaseModel):
     agent_name: str = Field(default="Sara", max_length=60)
     brief: str = Field(default="", max_length=6000)
     panels: list[str] = Field(default_factory=list, max_length=10)
+    # True: no demo unless its website was read (every page) and its assistants trained with it; nothing is kept
+    require_site: bool = False
 
 
 def _zone(name: str) -> str:
@@ -174,6 +176,20 @@ def open_link(company_id: int, db: Session = Depends(db_session)) -> dict:
     return {"ok": True, "link": f"{settings().public_base_url}/go/{demo.magic_link(db, u, 'look', days=1)}"}
 
 
+def _read_site(db: Session, company: Company, url: str, required: bool) -> dict:
+    """Every page of its website read into the workspace: services, prices, hours, facts. The chat and the phone
+    assistant answer from these. required: a failure stops the demo (and nothing of it is kept)."""
+    from .. import site_import
+
+    try:
+        with db.begin_nested():
+            return site_import.read_into(db, company, url)
+    except Exception as exc:  # noqa: BLE001
+        if required:
+            raise HTTPException(status_code=422, detail=f"Website not read, so no demo yet: {str(exc)[:200]}") from exc
+        return {"error": str(exc)[:200]}
+
+
 @router.post("/demo", dependencies=[Depends(key_ok)])
 def make_demo(body: DemoIn, db: Session = Depends(db_session)) -> dict:
     """Makes the demo workspace (or finds the one this email already has) and gives a fresh password and one-click link."""
@@ -184,6 +200,8 @@ def make_demo(body: DemoIn, db: Session = Depends(db_session)) -> dict:
     company = db.get(Company, user.company_id) if user and user.company_id else None
     if user is not None and (company is None or not company.is_demo):
         raise HTTPException(status_code=409, detail="That email already has a real account.")
+    if body.require_site and not body.website.strip():
+        raise HTTPException(status_code=422, detail="No website to read: the demo is made only after its website is read.")
     password = secrets.token_urlsafe(9)
     read = None
     made = company is None
@@ -206,15 +224,13 @@ def make_demo(body: DemoIn, db: Session = Depends(db_session)) -> dict:
         company.resources, company.knowledge = [], ""
         db.flush()
         if body.website.strip():
-            from .. import site_import
-
-            try:
-                with db.begin_nested():
-                    read = site_import.read_into(db, company, body.website.strip())
-            except Exception as exc:  # noqa: BLE001  the demo is still made
-                read = {"error": str(exc)[:200]}
+            read = _read_site(db, company, body.website.strip(), body.require_site)
         user = demo.add_user(db, company, email, body.contact_name or "Owner", "owner", hash_password(password))
     else:
+        untrained = not (company.knowledge or "").strip() and db.scalar(select(Item.id).where(Item.company_id == company.id).limit(1)) is None
+        if body.require_site and untrained:
+            # made earlier without its website: read now, before a new login goes out
+            read = _read_site(db, company, body.website.strip(), True)
         user.password_hash, user.active = hash_password(password), True
     if body.brief.strip():
         company.brief = body.brief.strip()

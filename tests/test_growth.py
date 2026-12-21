@@ -540,7 +540,7 @@ def test_a_business_website_is_read_into_its_services_hours_and_facts(admin, mon
         return got, c.address, c.hours, c.resources, c.knowledge, [(i.title, i.price, i.minutes, i.price_note, i.details) for i in db.query(Item).filter(Item.company_id == c.id)]
 
     got, address, hours, people, knowledge, items = in_db(read)
-    assert got == {"items": 2, "hours": True, "people": 2, "knowledge": True}
+    assert got == {"items": 2, "hours": True, "people": 2, "knowledge": True, "pages": 1}
     assert address == "Shop 4, Jumeirah Beach Road" and hours == {"0": [["10:00", "20:00"]]} and people == ["Rita", "Joy"] and "Parking" in knowledge
     assert items == [("Keratin treatment", 900, 150, "from", {"for": "ladies"}), ("Pedicure", 0, 0, "", {})]
     assert "var x" not in model.seen[0]["messages"][0]["content"] and "Jumeirah" in model.seen[0]["messages"][0]["content"]

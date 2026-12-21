@@ -188,3 +188,111 @@ def test_the_website_learns_what_a_business_does_in_its_demo_and_a_demo_shows_no
     assert "Ask on WhatsApp" in js and "Ask by email" in js and "see-plans" in js and "Ask for a plan to make it your real workspace" in js
     assert "see-pulse" in admin.get("/static/ui.css").text
 
+
+
+SITE = {
+    "https://smiles.example": '<html><body><nav><a href="/">Home</a> <a href="/services">Services</a> <a href="/contact">Contact</a></nav>'
+                              '<h1>Etobicoke Smiles</h1><p>Family dentist in Etobicoke since 1998, caring for children and adults alike.</p>'
+                              '<a href="/about/">About us</a> <a href="https://other.example/x">Partner</a> <a href="/logo.png">Logo</a>'
+                              '<a href="mailto:hi@smiles.example">Mail</a> <a href="/wp-admin/">Admin</a><footer>Call us 416 555 0100</footer></body></html>',
+    "https://smiles.example/services": '<html><body><nav><a href="/">Home</a> <a href="/services">Services</a> <a href="/contact">Contact</a></nav>'
+                                       '<h2>Whitening</h2><p>Teeth whitening in one hour, from 350 dollars.</p><footer>Call us 416 555 0100</footer></body></html>',
+    "https://smiles.example/contact": '<html><body><nav><a href="/">Home</a> <a href="/services">Services</a> <a href="/contact">Contact</a></nav>'
+                                      '<p>Open Monday to Friday 9 to 5. Free parking behind the clinic.</p><footer>Call us 416 555 0100</footer></body></html>',
+    "https://smiles.example/about": '<html><body><nav><a href="/">Home</a> <a href="/services">Services</a> <a href="/contact">Contact</a></nav>'
+                                    '<p>Dr Dana Lee leads the team.</p><a href="/emergency">Emergency</a><footer>Call us 416 555 0100</footer></body></html>',
+    "https://smiles.example/emergency": '<html><body><p>Same-day emergency visits for toothache and broken teeth.</p></body></html>',
+}
+
+
+def _fake_site(monkeypatch, pages):
+    from app import site_import
+
+    asked = []
+
+    def fetch(url):
+        asked.append(url)
+        url = url.rstrip("/")
+        if url not in pages:
+            raise ValueError("The website answered 404.")
+        return pages[url]
+
+    monkeypatch.setattr(site_import, "fetch", fetch)
+    return asked
+
+
+def test_every_page_of_a_website_is_read_once_its_menu_and_footer_kept_once(monkeypatch):
+    from app import site_import
+
+    asked = _fake_site(monkeypatch, SITE)
+    text, pages = site_import.read_site("smiles.example")
+    assert sorted(u.rstrip("/") for u in pages) == sorted(SITE)                      # links followed, two levels deep
+    assert not any("other.example" in u or "logo.png" in u or "wp-admin" in u or "mailto" in u for u in asked)
+    for words in ("since 1998", "Whitening", "Free parking", "Dr Dana Lee", "Same-day emergency"):
+        assert words in text
+    assert text.count("Call us 416 555 0100") == 1 and "=== PAGE /services ===" in text
+
+
+def test_a_sitemap_brings_pages_no_link_points_to(monkeypatch):
+    from app import site_import
+
+    pages = {**SITE, "https://smiles.example/sitemap.xml": "<urlset><url><loc>https://smiles.example/hidden-offer</loc></url></urlset>",
+             "https://smiles.example/hidden-offer": "<html><body><p>New patients get a free check-up in January.</p></body></html>"}
+    _fake_site(monkeypatch, pages)
+    text, read = site_import.read_site("https://smiles.example")
+    assert "https://smiles.example/hidden-offer" in read and "free check-up in January" in text
+
+
+def test_the_website_asks_for_a_demo_only_after_the_whole_site_is_read_and_learned(admin, monkeypatch):
+    from fastapi.testclient import TestClient
+    from sqlalchemy import func, select
+
+    from app import site_import
+    from app.db import session
+    from app.main import app
+    from app.models import Company
+
+    local = TestClient(app, base_url="http://127.0.0.1:8300", client=("127.0.0.1", 50000))
+    strict = {**ASK, "require_site": True}
+    count = lambda: in_db(lambda db: db.scalar(select(func.count()).select_from(Company).where(Company.is_demo.is_(True))))  # noqa: E731
+
+    # no website: nothing is made
+    r = local.post("/api/partner/demo", json={**strict, "website": ""})
+    assert r.status_code == 422 and "No website" in r.json()["detail"]
+    # the website cannot be opened: nothing is made, nothing is kept
+    _fake_site(monkeypatch, {})
+    r = local.post("/api/partner/demo", json={**strict, "website": "smiles.example"})
+    assert r.status_code == 422 and "Website not read" in r.json()["detail"] and count() == 0
+
+    # it opens: every page is read, the assistants learn it, then the login comes back
+    _fake_site(monkeypatch, SITE)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    seen = {}
+
+    def extract(company, text, client=None):
+        seen["text"] = text
+        return {"knowledge": "Whitening in one hour.\nFree parking behind the clinic.", "hours": {"0": [["09:00", "17:00"]]},
+                "items": [{"title": "Teeth whitening", "price": 350, "price_note": "from"}]}
+
+    monkeypatch.setattr(site_import, "extract", extract)
+    made = local.post("/api/partner/demo", json={**strict, "website": "smiles.example"}).json()
+    assert "site" in made, made
+    assert made["site"]["pages"] == 5 and made["site"]["knowledge"] is True and made["site"]["items"] == 1 and made["password"]
+    assert "Same-day emergency" in seen["text"]
+    with session() as db:
+        c = db.get(Company, made["id"])
+        assert "Free parking" in c.knowledge
+        from app import prompts
+        assert "Free parking" in prompts.voice_variables(c)["business_facts"] and "Free parking" in prompts.chat_prompt(c, "web", "Monday")
+
+    # a site that says nothing about the business is not "read"
+    monkeypatch.setattr(site_import, "extract", lambda company, text, client=None: {})
+    r = local.post("/api/partner/demo", json={**strict, "email": "two@smiles.example", "website": "smiles.example"})
+    assert r.status_code == 422 and "nothing about the business" in r.json()["detail"]
+
+
+def in_db(fn):
+    from app.db import session
+
+    with session() as db:
+        return fn(db)
