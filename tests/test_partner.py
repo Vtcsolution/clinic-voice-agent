@@ -296,3 +296,53 @@ def in_db(fn):
 
     with session() as db:
         return fn(db)
+
+
+def test_the_website_starts_a_pilot_then_a_paid_plan_and_reads_the_real_numbers(admin, monkeypatch):
+    from datetime import date, datetime, timedelta, timezone
+
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    from app.models import Call, Company, Contact
+
+    monkeypatch.setenv("PARTNER_KEY", KEY["X-Partner-Key"])
+    monkeypatch.setenv("PAY_LINK_GROWTH", "https://pay.example/growth")
+    site = TestClient(app, base_url="https://testserver")
+    assert site.get("/api/partner/plans").status_code == 401
+    # the website saves the pay links of the plans from its own admin
+    assert site.put("/api/partner/connections/pay", json={"values": {"PAY_LINK_PRO": "https://pay.example/pro"}}, headers=KEY).status_code == 200
+    p = site.get("/api/partner/plans", headers=KEY).json()
+    assert [x["key"] for x in p["plans"]] == ["starter", "growth", "pro"] and p["currency"] == "AED"
+    assert p["plans"][1]["pay_link"] == "https://pay.example/growth" and p["plans"][0]["price"] == 499
+    assert p["plans"][2]["pay_link"] == "https://pay.example/pro"
+
+    made = site.post("/api/partner/demo", json=ASK, headers=KEY).json()
+    cid = made["id"]
+    before = datetime.now(timezone.utc).isoformat()
+    # the pilot: real for 7 days, with the chat code and a sign-in link
+    r = site.post(f"/api/partner/companies/{cid}/plan", json={"plan": "starter", "days": 7}, headers=KEY)
+    assert r.status_code == 200
+    j = r.json()
+    assert j["plan"] == "starter" and j["widget"].startswith('<script src="https://crm.test/widget.js"') and j["link"].startswith("https://crm.test/go/")
+    c = company_row(cid)
+    assert c.is_demo is False and c.plan == "starter"
+    until = c.paid_until
+    assert (until - date.today()).days in (6, 7, 8)
+    # paid: a month added to what is left, as a renewal
+    j = site.post(f"/api/partner/companies/{cid}/plan", json={"plan": "growth", "days": 30, "extend": True}, headers=KEY).json()
+    assert j["plan"] == "growth" and date.fromisoformat(j["paid_until"]) == until + timedelta(days=30)
+    assert site.post(f"/api/partner/companies/{cid}/plan", json={"plan": "gold", "days": 30}, headers=KEY).status_code == 422
+    # a workspace the website did not make is not touched
+    other = in_db(lambda db: db.query(Company).filter(Company.prospect_email == "", Company.is_demo.is_(False)).first())
+    if other is not None:
+        assert site.post(f"/api/partner/companies/{other.id}/plan", json={"plan": "starter", "days": 7}, headers=KEY).status_code == 404
+
+    # numbers since the pilot began: the demo's sample people are older and not counted
+    def add(db):
+        db.add(Contact(company_id=cid, name="New Lead", phone="+15550001111"))
+        db.add(Call(company_id=cid, call_id="pilot-call-1", duration_sec=125))
+    in_db(add)
+    u = site.get(f"/api/partner/companies/{cid}/usage", params={"since": before}, headers=KEY).json()
+    assert (u["calls"], u["call_minutes"], u["leads"], u["plan"]) == (1, 3, 1, "growth")
+    assert site.get(f"/api/partner/companies/{cid}/usage", params={"since": "soon"}, headers=KEY).status_code == 422

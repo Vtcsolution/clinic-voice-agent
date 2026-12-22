@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import demo, keys, panels, trail, voice
+from .. import demo, keys, panels, plans, trail, voice
 from ..config import settings
 from ..deps import db_session
 from ..models import Company, Item, User
@@ -96,8 +96,8 @@ def _zone(name: str) -> str:
         return ""
 
 
-# what the website may set from its own admin: the chat AI and the voice platform
-OPEN_GROUPS = ("chat", "voice")
+# what the website may set from its own admin: the chat AI, the voice platform and the payment links of the plans
+OPEN_GROUPS = ("chat", "voice", "pay")
 
 
 def _status(db: Session) -> dict:
@@ -251,3 +251,80 @@ def activity(after: int = 0, db: Session = Depends(db_session)) -> dict:
     events = trail.since(db, max(0, after))
     return {"ok": True, "events": events, "last": events[-1]["id"] if events else max(0, after)}
 
+
+
+# ------------------------------------------------------------------ closing the deal: pilot, paid plan, numbers
+
+def _ours(db: Session, company_id: int) -> Company:
+    """A workspace this website made (a demo, or a demo that became real): the only ones it may change."""
+    c = db.get(Company, company_id)
+    if c is None or not (c.is_demo or c.prospect_email):
+        raise HTTPException(status_code=404, detail="No such workspace.")
+    return c
+
+
+@router.get("/plans", dependencies=[Depends(key_ok)])
+def plan_list() -> dict:
+    """The paid plans with their price, what they include and the pay link, for the offer and the pilot emails."""
+    links = settings().pay_links
+    return {"ok": True, "currency": "AED",
+            "plans": [{"key": k, "label": plans.PLANS[k]["label"], "price": plans.PLANS[k]["price"], "features": plans.FEATURES[k],
+                       "call_minutes": plans.PLANS[k]["call_minutes"], "ai_replies": plans.PLANS[k]["ai_replies"], "users": plans.PLANS[k]["users"],
+                       "pay_link": links.get(k, "")} for k in plans.PAID]}
+
+
+class PlanIn(BaseModel):
+    plan: str = Field(max_length=20)
+    days: int = Field(ge=1, le=400)
+    # True: the days are added to what is still paid (a renewal); False: they count from today (a pilot)
+    extend: bool = False
+
+
+@router.post("/companies/{company_id}/plan", dependencies=[Depends(key_ok)])
+def set_plan(company_id: int, body: PlanIn, db: Session = Depends(db_session)) -> dict:
+    """A pilot or a payment: the workspace becomes real (no more demo caps), on this plan until the day given.
+    Gives the links the business needs to put it on its own website and to sign in."""
+    from datetime import timedelta
+
+    from .. import schedule
+
+    if body.plan not in plans.PAID:
+        raise HTTPException(status_code=422, detail="Unknown plan.")
+    c = _ours(db, company_id)
+    today = schedule.now(c).date()
+    start = c.paid_until if body.extend and c.paid_until and c.paid_until > today else today
+    c.plan, c.paid_until, c.is_demo, c.active = body.plan, start + timedelta(days=body.days), False, True
+    u = db.scalar(select(User).where(User.company_id == c.id, User.role == "owner").order_by(User.id))
+    base = settings().public_base_url
+    return {"ok": True, "plan": c.plan, "label": plans.PLANS[c.plan]["label"], "paid_until": c.paid_until.isoformat(),
+            "page": f"{base}/c/{c.slug}", "login": f"{base}/login", "email": u.email if u else "",
+            "link": f"{base}/go/{demo.magic_link(db, u, 'invite', days=7)}" if u else "",
+            "widget": f'<script src="{base}/widget.js" data-key="{c.chat_key}" async></script>'}
+
+
+@router.get("/companies/{company_id}/usage", dependencies=[Depends(key_ok)])
+def usage(company_id: int, days: int = 7, since: str = "", db: Session = Depends(db_session)) -> dict:
+    """What the assistant did for the business since a moment (the pilot's start) or in the last days: the real
+    numbers for the pilot email. The sample data a demo starts with is older than the pilot, so it is not counted."""
+    from datetime import datetime, timedelta, timezone
+
+    from ..models import Appointment, Call, Contact, Conversation, Message
+
+    c = _ours(db, company_id)
+    start = datetime.now(timezone.utc) - timedelta(days=max(1, min(days, 90)))
+    if since:
+        try:
+            start = datetime.fromisoformat(since.replace("Z", "+00:00"))
+            start = start if start.tzinfo else start.replace(tzinfo=timezone.utc)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="since must be an ISO time.") from exc
+    since = start
+    calls = db.scalar(select(func.count(Call.id)).where(Call.company_id == c.id, Call.created_at >= since)) or 0
+    seconds = db.scalar(select(func.coalesce(func.sum(Call.duration_sec), 0)).where(Call.company_id == c.id, Call.created_at >= since)) or 0
+    chats = db.scalar(select(func.count(Conversation.id)).where(Conversation.company_id == c.id, Conversation.created_at >= since)) or 0
+    convs = select(Conversation.id).where(Conversation.company_id == c.id)
+    replies = db.scalar(select(func.count(Message.id)).where(Message.conversation_id.in_(convs), Message.role == "ai", Message.created_at >= since)) or 0
+    leads = db.scalar(select(func.count(Contact.id)).where(Contact.company_id == c.id, Contact.created_at >= since)) or 0
+    bookings = db.scalar(select(func.count(Appointment.id)).where(Appointment.company_id == c.id, Appointment.created_at >= since)) or 0
+    return {"ok": True, "days": days, "calls": calls, "call_minutes": -(-int(seconds) // 60), "chats": chats, "ai_replies": replies,
+            "leads": leads, "bookings": bookings, "plan": plans.plan_key(c), "paid_until": c.paid_until.isoformat() if c.paid_until else None}
