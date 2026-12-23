@@ -139,6 +139,10 @@ def answer(db: Session, company: Company, conv: Conversation, client=None) -> Me
     newest = db.scalar(select(Message.role).where(Message.conversation_id == conv.id, Message.role != "note").order_by(Message.id.desc()))
     if newest != "customer":   # already answered (several quick messages get one answer)
         return None
+    if company.is_demo and not plans.chats_ok(db, company):
+        note = plans.limit_note()
+        last_ai = db.scalar(select(Message.text).where(Message.conversation_id == conv.id, Message.role == "ai").order_by(Message.id.desc()))
+        return None if last_ai == note else add(db, conv, "ai", note)
     if (not settings().anthropic_api_key and client is None) or not plans.chats_ok(db, company):
         already = db.scalar(select(Message.id).where(Message.conversation_id == conv.id, Message.role == "ai"))
         return None if already else add(db, conv, "ai", OFFLINE)

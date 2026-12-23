@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from .. import automation, channels, chat, crm, leads, plans, schedule, voice, whatsapp
 from ..config import settings
-from ..deps import Me, db_session, member, no_cross_site, owner
+from ..deps import Limiter, Me, db_session, member, no_cross_site, owner
 from ..models import Activity, AdCost, Appointment, Broadcast, Call, Company, Contact, Conversation, Item, Message, Task, User
 from ..niches import niche
 from ..security import aware, encrypt
@@ -830,6 +830,9 @@ def save_mailbox(body: MailboxIn, me: Me = Depends(owner), db: Session = Depends
     return {"ok": True}
 
 
+demo_site_reads = Limiter(2, 24 * 60 * 60)   # a demo may read a website twice a day
+
+
 class WebsiteIn(BaseModel):
     url: str = Field(min_length=4, max_length=300)
 
@@ -840,6 +843,8 @@ def read_website(body: WebsiteIn, me: Me = Depends(owner), db: Session = Depends
     from .. import site_import
 
     c = db.get(Company, me.company.id)
+    if c.is_demo and not demo_site_reads.ok(str(c.id)):
+        raise HTTPException(status_code=429, detail=plans.limit_note())
     try:
         out = site_import.read_into(db, c, body.url)
     except ValueError as exc:

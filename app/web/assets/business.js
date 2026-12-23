@@ -8,7 +8,7 @@ const TOOL_WORDS = {
   find_booking: "Looking it up", cancel_booking: "Cancelling it", reschedule_booking: "Moving it",
   save_lead: "Noting your details", request_callback: "Passing it to the team",
 };
-let cfg = null, call = null;
+let cfg = null, call = null, testTimer = null, testOver = false;
 const AR = {
   "Start the call": "ابدأ المكالمة", "End the call": "أنهِ المكالمة", "Call ended. Thank you.": "انتهت المكالمة. شكراً لك.",
   "Connecting... allow the microphone if your browser asks.": "جارٍ الاتصال... اسمح باستخدام الميكروفون إذا طلب المتصفح.",
@@ -47,7 +47,9 @@ function draw(items) {
 }
 function ended() {
   call = null;
+  clearTimeout(testTimer);
   live(false);
+  if (testOver) { button.disabled = true; say(cfg.voice.after_note, true); return; }   // the demo's free test is used up
   button.disabled = false;
   if (!state.classList.contains("bad")) say("Call ended. Thank you.");
 }
@@ -62,7 +64,13 @@ function start() {
       metadata: cfg.voice.metadata,
       transcript: true,
       hooks: {
-        onStatus: (s) => { if (s === "live") { live(true); button.disabled = false; say("You are on the call. Just talk."); } },
+        onStatus: (s) => {
+          if (s !== "live") return;
+          live(true); button.disabled = false; say("You are on the call. Just talk.");
+          // a demo talks only for the test time it has left, then the call ends and the page says who to contact
+          const left = cfg.voice.seconds_left;
+          if (typeof left === "number") testTimer = setTimeout(async () => { testOver = true; try { await call?.end(); } catch { ended(); } }, Math.max(15, left) * 1000);
+        },
         onTranscript: draw,
         onError: (e) => say(e?.message || "The call could not start. Check the microphone and try again.", true),
         onEnd: ended,
@@ -156,7 +164,9 @@ try {
     $("tries").hidden = false;
     $("lines-to-try").replaceChildren(...cfg.demo_lines.map((t) => Object.assign(document.createElement("li"), { textContent: `"${t}"` })));
   }
-  if (cfg.voice.ready) { button.disabled = false; say("Ready when you are."); } else say("The phone agent is not switched on yet. The chat works.", true);
+  if (cfg.voice.ready) { button.disabled = false; say("Ready when you are."); }
+  else if (cfg.voice.limit_note) say(cfg.voice.limit_note, true);
+  else say("The phone agent is not switched on yet. The chat works.", true);
   // a demo can show only the call agent, or only the chat
   const chatbox = document.querySelector(".chatbox");
   phone.hidden = cfg.show_call === false;

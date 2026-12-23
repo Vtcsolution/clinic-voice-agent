@@ -168,6 +168,8 @@ def record(db: Session, company: Company, event: str, call: dict) -> None:
     if row is None:
         kind = "web" if call.get("call_type") == "web_call" else (call.get("direction") or "inbound")
         row = Call(company_id=company.id, call_id=call_id, direction=kind)
+        if kind == "web" and (call.get("metadata") or {}).get("look"):
+            row.purpose = plans.TEAM_TEST
         db.add(row)
     elif row.company_id != company.id:
         return
@@ -256,7 +258,7 @@ def call_problem(db: Session, company: Company, contact: Contact) -> str | None:
     if not agent_for(db, company):
         return "The call agent is not set up yet. An admin must run Set up voice agents."
     if not plans.calls_ok(db, company):
-        return "This month's call minutes are used up. Upgrade the plan to keep calling."
+        return plans.limit_note() if company.is_demo else "This month's call minutes are used up. Upgrade the plan to keep calling."
     if not (company.voice_from_number or s.voice_from_number):
         return "No phone number to call from yet. Add one in Settings, Channels."
     if not contact.phone:
@@ -295,12 +297,16 @@ def place_call(db: Session, company: Company, contact: Contact, purpose: str) ->
     return row
 
 
-def web_call_config(db: Session, company: Company) -> dict:
-    """What a browser needs to talk to this company's agent."""
+def web_call_config(db: Session, company: Company, team: bool = False) -> dict:
+    """What a browser needs to talk to this company's agent. A demo gets a short test (our own team: no limit)."""
     s = settings()
     agent = agent_for(db, company)
-    return {"ready": bool(s.retell_public_key and agent and plans.calls_ok(db, company)), "public_key": s.retell_public_key, "agent_id": agent,
-            "variables": prompts.voice_variables(company), "metadata": {"company_id": str(company.id)}}
+    left = None if team else plans.seconds_left(db, company)
+    allowed = team or (plans.calls_ok(db, company) and (left is None or left >= 15))
+    return {"ready": bool(s.retell_public_key and agent and allowed), "public_key": s.retell_public_key, "agent_id": agent,
+            "variables": prompts.voice_variables(company), "metadata": {"company_id": str(company.id)},
+            "seconds_left": left, "limit_note": plans.limit_note() if (company.is_demo and not team and not allowed) else "",
+            "after_note": plans.limit_note() if (company.is_demo and not team) else ""}
 
 
 def main() -> int:

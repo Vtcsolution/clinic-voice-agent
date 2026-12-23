@@ -69,3 +69,38 @@ def test_the_chat_runs_on_the_small_model_unless_told_otherwise(env, monkeypatch
 
     monkeypatch.delenv("CHAT_MODEL", raising=False)
     assert settings().chat_model == "claude-haiku-5-5"
+
+
+def test_a_demo_gets_a_short_test_then_points_to_greatodeal_support(admin):
+    from sqlalchemy import select
+
+    from app import chat, plans, voice
+    from app.db import session
+    from app.models import Call, Company, Message
+
+    make_company(admin, "Limit Dental", "clinic")
+    with session() as db:
+        c = db.scalar(select(Company).where(Company.slug == "limit-dental"))
+        assert c.is_demo and plans.seconds_left(db, c) == plans.PLANS["demo"]["call_minutes"] * 60
+        # our own team's test call is not counted
+        voice.record(db, c, "call_ended", {"call_id": "team1", "call_type": "web_call", "metadata": {"look": "1"}, "start_timestamp": 0, "end_timestamp": 240_000})
+        db.flush()
+        assert plans.seconds_left(db, c) == 300
+        # the prospect talks for 5 minutes: the test is used up, the page says who to contact, the team still can call
+        voice.record(db, c, "call_ended", {"call_id": "them1", "call_type": "web_call", "metadata": {}, "start_timestamp": 0, "end_timestamp": 300_000})
+        db.flush()
+        assert plans.seconds_left(db, c) == 0 and not plans.calls_ok(db, c)
+        cfg = voice.web_call_config(db, c)
+        assert cfg["ready"] is False and "support team" in cfg["limit_note"] and "wa.me/923011060841" in cfg["limit_note"]
+        assert voice.web_call_config(db, c, team=True)["limit_note"] == ""
+        # the chat: past its replies, it answers once with the support note, then stays quiet
+        conv = chat.conversation(db, c, "web", "visitor-1")
+        for i in range(plans.PLANS["demo"]["ai_replies"]):
+            chat.add(db, conv, "ai", f"answer {i}")
+        chat.add(db, conv, "customer", "One more question")
+        first = chat.answer(db, c, conv)
+        assert first is not None and first.text == plans.limit_note()
+        chat.add(db, conv, "customer", "Hello?")
+        assert chat.answer(db, c, conv) is None
+        assert db.scalar(select(Call).where(Call.call_id == "team1")).purpose == plans.TEAM_TEST
+        assert db.query(Message).filter(Message.text == plans.limit_note()).count() == 1

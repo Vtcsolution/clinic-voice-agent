@@ -96,7 +96,7 @@ def business(slug: str, request: Request, response: Response, team: int = 0, db:
     looking = bool(team) or bool(request.cookies.get(trail.LOOK))     # our own team opened the page from the website's admin
     if team:
         trail.mark_ours(response)
-    call = voice.web_call_config(db, c)
+    call = voice.web_call_config(db, c, team=looking)
     if looking:
         call = {**call, "metadata": {**call["metadata"], "look": "1"}}
     else:
