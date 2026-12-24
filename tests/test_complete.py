@@ -134,8 +134,8 @@ def test_a_pitch_can_wait_for_the_best_time_and_its_opens_are_counted(admin, mon
         db.flush()
         pid = p.id
     sent = []
-    monkeypatch.setattr(reports, "mail_ready", lambda: True)
-    monkeypatch.setattr(reports, "send_mail", lambda to, subject, html: sent.append((to, subject, html)) or True)
+    monkeypatch.setattr(reports, "mail_ready", lambda *a, **k: True)
+    monkeypatch.setattr(reports, "send_mail", lambda to, subject, html, company=None: sent.append((to, subject, html)) or True)
     r = admin.post(f"/admin/prospects/{pid}/email", json={"when": "best"}).json()
     assert r["ok"] and r["send_at"] and sent == []
     row = next(x for x in admin.get("/admin/prospects").json()["prospects"] if x["id"] == pid)
@@ -202,8 +202,8 @@ def test_an_email_campaign_goes_once_to_people_with_an_email_and_counts_who_open
     body = {"channel": "email", "name": "Eid", "subject": "{name}, a gift from {business}", "body": "Hi {name},\n\nCome back to {business} <now>.", "when": "now"}
     assert owner.post("/api/campaigns", json=body).status_code == 409        # email is not set up
     sent = []
-    monkeypatch.setattr(reports, "mail_ready", lambda: True)
-    monkeypatch.setattr(reports, "send_mail", lambda to, subject, html: sent.append((to, subject, html)) or True)
+    monkeypatch.setattr(reports, "mail_ready", lambda *a, **k: True)
+    monkeypatch.setattr(reports, "send_mail", lambda to, subject, html, company=None: sent.append((to, subject, html)) or True)
     people = owner.get("/api/contacts").json()["contacts"]
     owner.patch(f"/api/contacts/{people[0]['id']}", json={"name": people[0]["name"], "phone": people[0]["phone"], "email": "noura@mail.test"})
     owner.patch(f"/api/contacts/{people[1]['id']}", json={"name": people[1]["name"], "phone": people[1]["phone"], "email": "emma@mail.test"})
@@ -235,8 +235,8 @@ def test_the_receipt_is_sent_to_the_customer_and_owners_get_an_alert(admin, monk
     out = make_company(admin, "Sea Tours", "travel", demo=False, email="boss@seatours.test")
     cid = out["id"]
     sent = []
-    monkeypatch.setattr(reports, "mail_ready", lambda: True)
-    monkeypatch.setattr(reports, "send_mail", lambda to, subject, html: sent.append((to, subject, html)) or True)
+    monkeypatch.setattr(reports, "mail_ready", lambda *a, **k: True)
+    monkeypatch.setattr(reports, "send_mail", lambda to, subject, html, company=None: sent.append((to, subject, html)) or True)
     company = company_row(cid)
     day = open_day(company, 2).isoformat()
     first = tool(admin, cid, "check_availability", day=day)["open_times"][0]

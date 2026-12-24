@@ -97,19 +97,41 @@ def sources(db: Session, company: Company, days: int = 30) -> dict:
 
 # ------------------------------------------------------------------ email
 
-def mail_ready() -> bool:
-    s = settings()
-    return bool(s.smtp_host and s.smtp_from)
+def own_mail(company: Company | None) -> dict | None:
+    """The business's own email sending, if it set one up (Integrations)."""
+    if company is None or not (company.smtp or {}).get("host") or not company.smtp_password:
+        return None
+    from .security import decrypt
+
+    try:
+        return {**company.smtp, "password": decrypt(company.smtp_password)}
+    except Exception:  # noqa: BLE001
+        return None
 
 
-def send_mail(to: list[str], subject: str, body_html: str) -> bool:
+def mail_ready(company: Company | None = None) -> bool:
     s = settings()
-    if not mail_ready() or not to:
+    return bool(own_mail(company)) or bool(s.smtp_host and s.smtp_from)
+
+
+def send_mail(to: list[str], subject: str, body_html: str, company: Company | None = None) -> bool:
+    """From the business's own address when it set one up, else from the platform's."""
+    s = settings()
+    mine = own_mail(company)
+    if not to or not (mine or (s.smtp_host and s.smtp_from)):
         return False
     msg = EmailMessage()
-    msg["From"], msg["To"], msg["Subject"] = f"{s.brand} <{s.smtp_from}>", ", ".join(to), subject
+    sender = f"{mine.get('name') or company.name} <{mine['from']}>" if mine else f"{s.brand} <{s.smtp_from}>"
+    msg["From"], msg["To"], msg["Subject"] = sender, ", ".join(to), subject
     msg.set_content("Open this email in an app that shows HTML.")
     msg.add_alternative(body_html, subtype="html")
+    if mine:
+        from .integrations import _smtp
+
+        with _smtp(mine["host"], int(mine.get("port") or 465)) as box:
+            box.login(mine["user"], mine["password"])
+            box.send_message(msg)
+        return True
     with smtplib.SMTP_SSL(s.smtp_host, s.smtp_port, timeout=30, context=ssl.create_default_context()) as box:
         if s.smtp_user:
             box.login(s.smtp_user, s.smtp_password)

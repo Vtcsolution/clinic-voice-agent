@@ -135,7 +135,7 @@ def test_payment_reminders_go_once_on_the_days_before_and_the_dashboard_says_it(
     made = make_company(admin, name="Gamma Cars", niche="cars", demo=False, email="boss@gamma.example")
     admin.post(f"/admin/clients/{made['id']}/start", json={"plan": "pro"})
     sent = []
-    monkeypatch.setattr(clients, "mail_ready", lambda: True)
+    monkeypatch.setattr(clients, "mail_ready", lambda *a, **k: True)
     monkeypatch.setattr(clients, "_mail", lambda to, subject, html: sent.append((to, subject, html)) or True)
 
     c = _company(made["id"])
@@ -209,3 +209,80 @@ def test_a_business_brings_its_own_ai_key_tests_it_and_its_chats_run_on_it(admin
     assert chat_calls[0]["messages"][0]["role"] == "system" and "Key Clinic" in chat_calls[0]["messages"][0]["content"]
 
     assert owner.request("DELETE", "/api/ai", json={}).json()["on"] is False
+
+
+def test_integrations_are_tested_before_they_are_saved_and_email_goes_from_their_own_address(admin, monkeypatch):
+    from app import integrations, reports, site_import
+
+    made = make_company(admin, name="Plug Clinic", niche="clinic", demo=False, email="boss@plugclinic.example")
+    admin.post(f"/admin/clients/{made['id']}/start", json={"plan": "starter"})
+    owner = owner_client(made["link"])
+    items = {i["key"]: i for i in owner.get("/api/integrations").json()["items"]}
+    assert set(items) == {"ai", "whatsapp", "meta", "mailbox", "email", "payment"} and not any(i["on"] for i in items.values())
+
+    # WhatsApp: a wrong token is refused and nothing is saved; a right one connects
+    def fake_graph(path, token, fields):  # noqa: ANN001
+        if token != "good-token":
+            raise ValueError("Invalid OAuth access token.")
+        return {"display_phone_number": "+971 50 000 0000", "verified_name": "Plug Clinic", "name": "Plug Clinic", "username": "plugclinic"}
+
+    monkeypatch.setattr(integrations, "_graph", fake_graph)
+    bad = owner.post("/api/integrations/whatsapp/test", json={"phone_number_id": "1234567", "token": "nope"}).json()
+    assert not bad["ok"] and "refused" in bad["why"]
+    assert owner.put("/api/integrations/whatsapp", json={"phone_number_id": "1234567", "token": "nope"}).status_code == 422
+    assert not _company(made["id"]).wa_phone_number_id
+    ok = owner.put("/api/integrations/whatsapp", json={"phone_number_id": "1234567", "token": "good-token"}).json()
+    wa = next(i for i in ok["items"] if i["key"] == "whatsapp")
+    assert wa["on"] and wa["last_test"]["ok"] and wa["values"]["has_token"] and "good-token" not in owner.get("/api/integrations").text
+    # testing again later uses the saved token
+    assert owner.post("/api/integrations/whatsapp/test", json={}).json()["ok"]
+
+    # another business cannot take the same number
+    other = make_company(admin, name="Other Clinic", niche="clinic", demo=False, email="boss@otherclinic.example")
+    admin.post(f"/admin/clients/{other['id']}/start", json={"plan": "starter"})
+    r = owner_client(other["link"]).put("/api/integrations/whatsapp", json={"phone_number_id": "1234567", "token": "good-token"})
+    assert r.status_code == 409
+
+    # payment link: must open
+    monkeypatch.setattr(site_import, "fetch", lambda url, *a, **k: (_ for _ in ()).throw(RuntimeError("404")) if "broken" in url else "<html></html>")
+    assert owner.put("/api/integrations/payment", json={"link": "http://pay.example/x"}).status_code == 422
+    assert owner.put("/api/integrations/payment", json={"link": "https://pay.example/broken"}).status_code == 422
+    assert owner.put("/api/integrations/payment", json={"link": "https://pay.example/ok"}).status_code == 200
+    assert _company(made["id"]).automation["payment_link"] == "https://pay.example/ok"
+
+    # their own email sending: the test logs in (and can send a test to the owner); then mail goes from their address
+    sent = []
+
+    class FakeSMTP:
+        def __init__(self, host, port):  # noqa: ANN001
+            self.host, self.port = host, port
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):  # noqa: ANN002
+            return False
+
+        def login(self, user, password):  # noqa: ANN001
+            if password != "app-pass":
+                raise RuntimeError("535 bad credentials")
+
+        def send_message(self, msg):  # noqa: ANN001
+            sent.append((self.host, self.port, msg["From"], msg["To"], msg["Subject"]))
+
+    monkeypatch.setattr(integrations, "_smtp", lambda host, port: FakeSMTP(host, port))
+    mail = {"host": "smtp.plugclinic.example", "port": "587", "user": "hello@plugclinic.example", "password": "wrong",
+            "from": "hello@plugclinic.example", "name": "Plug Clinic"}
+    assert owner.put("/api/integrations/email", json=mail).status_code == 422
+    t = owner.post("/api/integrations/email/test", json={**mail, "password": "app-pass", "send_test": True}).json()
+    assert t["ok"] and sent and sent[-1][3] == "boss@plugclinic.example" and sent[-1][1] == 587
+    assert owner.put("/api/integrations/email", json={**mail, "password": "app-pass"}).status_code == 200
+    c = _company(made["id"])
+    assert c.smtp["port"] == 587 and "app-pass" not in str(c.smtp) and reports.mail_ready(c)
+    assert reports.send_mail(["someone@example.com"], "Hello", "<p>Hi</p>", company=c)
+    assert sent[-1][2] == "Plug Clinic <hello@plugclinic.example>" and sent[-1][0] == "smtp.plugclinic.example"
+
+    # remove, and the AI key is not handled here
+    assert owner.request("DELETE", "/api/integrations/email", json={}).status_code == 200
+    assert not reports.own_mail(_company(made["id"]))
+    assert owner.put("/api/integrations/ai", json={}).status_code == 404

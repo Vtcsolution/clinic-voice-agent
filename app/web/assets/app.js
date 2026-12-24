@@ -193,7 +193,7 @@ function navItems() {
       ["items", w.items, "tag"], ["reminders", "Reminders", "bell"],
       ["group", "Grow"], ["results", "Results", "chart"], ["sources", "Ads and sources", "target"], ["campaigns", "Campaigns", "send"],
       ["automation", "Automations", "bolt"],
-      ["group", "Account"], ["connect", "Connect", "plug"], ["ai", "AI models", "bolt"], ["team", "Team", "team"], ["settings", "Settings", "gear"], ["appearance", "Appearance", "brush"], ["plan", "Plan", "card"]);
+      ["group", "Account"], ["connect", "Connect", "plug"], ["integrations", "Integrations", "gear"], ["ai", "AI models", "bolt"], ["team", "Team", "team"], ["settings", "Settings", "gear"], ["appearance", "Appearance", "brush"], ["plan", "Plan", "card"]);
     // the business's own menu: names, icons, order, what shows
     const menu = S.me.theme?.menu || {};
     for (const it of items) {
@@ -1945,6 +1945,64 @@ PAGES.ai = async (v) => {
         h("li", {}, "If your key stops working (no credit), a person from your team is asked to answer the chat."),
         h("li", {}, "Phone calls keep using the voice included in your plan."))]))),
   ];
+};
+
+// ---------------------------------------------------------------- integrations: every connection, each with a Test button
+
+const INTEG_FIELDS = {
+  whatsapp: { steps: ["business.facebook.com, WhatsApp Manager, API setup.", "Copy the Phone number ID and make a permanent access token."],
+    fields: [["phone_number_id", "Phone number ID"], ["token", "Access token", "secret", "has_token"]] },
+  meta: { steps: ["Meta Business Suite, Settings: copy the page ID (and the Instagram account ID).", "Make a page access token with leads and messages permissions."],
+    fields: [["page_id", "Facebook page ID"], ["ig_id", "Instagram account ID (optional)"], ["token", "Page access token", "secret", "has_token"]] },
+  mailbox: { steps: ["The mailbox where portals send your lead emails.", "Use an app password (Gmail: Google account, Security, App passwords)."],
+    fields: [["host", "Mail server", "", "", "imap.gmail.com"], ["user", "Email address"], ["password", "App password", "secret", "has_password"]] },
+  email: { steps: ["Your own address for campaigns and receipts.", "Gmail: smtp.gmail.com, port 465, and an app password."],
+    fields: [["host", "Mail server", "", "", "smtp.gmail.com"], ["port", "Port", "", "", "465"], ["user", "Login (email)"], ["password", "App password", "secret", "has_password"],
+      ["from", "From address", "", "", "hello@yourbusiness.com"], ["name", "From name", "", "", "Your business"]] },
+  payment: { steps: ["A payment link from Stripe, PayPal or your bank (any https link).", "The AI sends it when a booking needs a deposit."],
+    fields: [["link", "Payment link", "", "", "https://buy.stripe.com/..."]] },
+};
+
+PAGES.integrations = async (v) => {
+  const d = await api("/api/integrations");
+  const owner = S.me.user.role !== "staff";
+  const working = d.items.filter((i) => i.on && i.last_test?.ok !== false).length;
+  v.title = "Integrations";
+  v.sub = `${working} of ${d.items.length} working. Add your keys, press Test, and each one starts working once the test passes.`;
+  const status = (i) => i.last_test && !i.last_test.ok ? pill("Test failed", "hot")
+    : i.on ? pill(i.last_test?.at ? `Working, tested ${ago(i.last_test.at)}` : "Connected", "ok") : pill("Not connected");
+  const card = (i) => {
+    if (i.key === "ai") {
+      return panel(i.name, [h("div", { class: "row-btns", style: "justify-content:space-between" }, h("span", { class: "soft small" }, i.what), status(i)),
+        h("a", { class: "btn", href: "#ai" }, icon("bolt"), i.on ? "Change the AI model" : "Add your AI key")]);
+    }
+    const spec = INTEG_FIELDS[i.key];
+    const result = h("div", { class: "small" }, i.last_test && !i.last_test.ok ? h("span", { class: "bad-text" }, i.last_test.why) : i.last_test?.ok ? h("span", { class: "soft" }, i.last_test.why) : null);
+    const form = h("form", { class: "stack" },
+      h("ol", { class: "steps" }, ...spec.steps.map((s) => h("li", {}, s))),
+      h("div", { class: "grid2" }, ...spec.fields.map(([name, label, secret, has, ph]) => field(label, input(name, secret ? "" : (i.values[name] ?? ""),
+        { type: secret ? "password" : "text", autocomplete: "off", placeholder: secret && i.values[has] ? "Saved. Leave empty to keep it." : ph || "" })))),
+      i.key === "email" && d.email_to ? h("label", { class: "check" }, h("input", { type: "checkbox", name: "send_test" }), `Send a test email to ${d.email_to}`) : null,
+      result);
+    const vals = () => { const o = Object.fromEntries(new FormData(form).entries()); o.send_test = !!o.send_test; return o; };
+    const show = (o) => result.replaceChildren(o.ok ? pill(o.why, "ok") : h("span", { class: "bad-text" }, o.why));
+    if (owner) {
+      form.append(h("div", { class: "row-btns" },
+        btn("Test", async (e) => {
+          e.target.disabled = true; result.replaceChildren(h("span", { class: "muted" }, "Testing..."));
+          try { show(await api(`/api/integrations/${i.key}/test`, "POST", vals())); } catch (err) { show({ ok: false, why: err.message }); } finally { e.target.disabled = false; }
+        }),
+        btn(i.on ? "Test and save changes" : "Test and connect", async (e) => {
+          e.target.disabled = true;
+          try { const o = await api(`/api/integrations/${i.key}`, "PUT", vals()); flash(o.why); await render(); }
+          catch (err) { show({ ok: false, why: err.message }); e.target.disabled = false; }
+        }, "primary"),
+        i.on ? btn("Remove", () => confirm(`Disconnect ${i.name}?`) && act(() => api(`/api/integrations/${i.key}`, "DELETE"), "Removed."), "danger") : null));
+    }
+    return panel(i.name, [h("div", { class: "row-btns", style: "justify-content:space-between" }, h("span", { class: "soft small" }, i.what), status(i)), form]);
+  };
+  v.body = [h("div", { class: "integ-grid" }, ...d.items.map(card)),
+    h("p", { class: "muted small" }, "Keys are kept encrypted and never shown again. Your website code and lead address are on the Connect page. Phone calls use the voice included in your plan; our team connects your phone number.")];
 };
 
 // ---------------------------------------------------------------- start

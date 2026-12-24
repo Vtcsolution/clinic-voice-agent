@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import clients, llm, plans
+from .. import clients, integrations, llm, plans
 from ..security import encrypt
 from ..deps import Me, db_session, member, no_cross_site, owner, platform_admin
 from ..models import Announcement, Company
@@ -123,6 +123,51 @@ def remove_ai(me: Me = Depends(owner), db: Session = Depends(db_session)) -> dic
     c = db.get(Company, me.company.id)
     c.ai, c.ai_key = {}, ""
     return {"ok": True, **_ai_view(c)}
+
+
+# ------------------------------------------------------------------ integrations: every connection, each with a Test button
+
+def _kind(kind: str) -> str:
+    if kind not in integrations.KINDS or kind == "ai":
+        raise HTTPException(status_code=404, detail="Unknown connection.")
+    return kind
+
+
+@router.get("/api/integrations")
+def integration_list(me: Me = Depends(member)) -> dict:
+    return {"items": integrations.state(me.company), "email_to": me.user.email if "@" in me.user.email else ""}
+
+
+@router.post("/api/integrations/{kind}/test")
+def integration_test(kind: str, body: dict, me: Me = Depends(owner), db: Session = Depends(db_session)) -> dict:
+    """Try it with what was typed (an empty secret means the saved one). Nothing is saved."""
+    c = db.get(Company, me.company.id)
+    result = integrations.run_test(c, _kind(kind), body or {}, me.user.email)
+    if not any(str((body or {}).get(k) or "").strip() for k in ("token", "password")):
+        integrations.note(c, kind, result)    # a test of what is saved is kept as its last test
+    return result
+
+
+@router.put("/api/integrations/{kind}")
+def integration_save(kind: str, body: dict, me: Me = Depends(owner), db: Session = Depends(db_session)) -> dict:
+    """Tested first; saved only if the test passed."""
+    c = db.get(Company, me.company.id)
+    result = integrations.run_test(c, _kind(kind), {**(body or {}), "send_test": False})
+    if not result["ok"]:
+        raise HTTPException(status_code=422, detail=result["why"])
+    try:
+        integrations.save(db, c, kind, body or {})
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    integrations.note(c, kind, result)
+    return {"ok": True, "why": result["why"], "items": integrations.state(c)}
+
+
+@router.delete("/api/integrations/{kind}")
+def integration_remove(kind: str, me: Me = Depends(owner), db: Session = Depends(db_session)) -> dict:
+    c = db.get(Company, me.company.id)
+    integrations.remove(c, _kind(kind))
+    return {"ok": True, "items": integrations.state(c)}
 
 
 # ------------------------------------------------------------------ the platform: the parent panel

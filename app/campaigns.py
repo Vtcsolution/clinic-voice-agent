@@ -89,7 +89,7 @@ def email_html(company: Company, contact: Contact, body: str, send_id: int) -> s
 def _run_email(db: Session, b: Broadcast, company: Company | None) -> int:
     from . import reports
 
-    if company is None or not company.active or not reports.mail_ready():
+    if company is None or not company.active or not reports.mail_ready(company):
         b.status = "stopped"
         return 0
     if b.send_at and aware(b.send_at) > datetime.now(timezone.utc):
@@ -101,7 +101,7 @@ def _run_email(db: Session, b: Broadcast, company: Company | None) -> int:
         ok = False
         if contact is not None and not contact.no_marketing and contact.email:
             try:
-                ok = reports.send_mail([contact.email], automation.fill(b.subject, company, contact), email_html(company, contact, b.body, s.id))
+                ok = reports.send_mail([contact.email], automation.fill(b.subject, company, contact), email_html(company, contact, b.body, s.id), company)
             except Exception:  # noqa: BLE001 - one bad address must not stop the rest
                 ok = False
         s.status = "sent" if ok else "failed"

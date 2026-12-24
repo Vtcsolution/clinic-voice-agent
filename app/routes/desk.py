@@ -1012,7 +1012,7 @@ def _segment(raw: dict) -> dict:
 @router.get("/campaigns")
 def get_campaigns(me: Me = Depends(member), db: Session = Depends(db_session)) -> dict:
     rows = db.scalars(select(Broadcast).where(Broadcast.company_id == me.company.id).order_by(Broadcast.id.desc()).limit(100))
-    return {"whatsapp": whatsapp.connected(me.company), "mail": reports.mail_ready(),
+    return {"whatsapp": whatsapp.connected(me.company), "mail": reports.mail_ready(me.company),
             "campaigns": [{"id": b.id, "name": b.name, "template": b.template, "status": b.status, "total": b.total, "sent": b.sent,
                            "failed": b.failed, "at": iso(b.created_at), "channel": b.channel or "whatsapp", "subject": b.subject, "opens": b.opens or 0,
                            "send_at": iso(b.send_at)} for b in rows]}
@@ -1026,8 +1026,8 @@ def count_campaign(body: dict, me: Me = Depends(member), db: Session = Depends(d
 @router.post("/campaigns")
 def start_campaign(body: CampaignIn, me: Me = Depends(owner), db: Session = Depends(db_session)) -> dict:
     if body.channel == "email":
-        if not reports.mail_ready():
-            raise HTTPException(status_code=409, detail="Email sending is not set up yet (Connections, Email).")
+        if not reports.mail_ready(me.company):
+            raise HTTPException(status_code=409, detail="Email sending is not set up yet: add your email on the Integrations page.")
         if len(body.subject.strip()) < 2 or len(body.body.strip()) < 10:
             raise HTTPException(status_code=422, detail="Write a subject and a message.")
         from .. import prospects
@@ -1101,10 +1101,10 @@ def send_receipt(booking_id: int, me: Me = Depends(member), db: Session = Depend
     link = settings().public_base_url + schedule.as_row(a, contact)["receipt"]
     text = automation.fill(f"Hi {{name}}, here is your {word} from {{business}}: {link}", c, contact)
     told = automation.tell(db, c, contact, text, task=False)
-    if not told and contact.email and reports.mail_ready():
+    if not told and contact.email and reports.mail_ready(c):
         try:
             if reports.send_mail([contact.email], f"Your {word} from {c.name}",
-                                 f'<p style="font:15px/1.6 Arial,sans-serif;color:#12262b">{text.replace(link, f"<a href={chr(34)}{link}{chr(34)}>{link}</a>")}</p>'):
+                                 f'<p style="font:15px/1.6 Arial,sans-serif;color:#12262b">{text.replace(link, f"<a href={chr(34)}{link}{chr(34)}>{link}</a>")}</p>', c):
                 told = "email"
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(status_code=502, detail=f"The email was not sent: {str(exc)[:120]}") from exc

@@ -125,8 +125,8 @@ def test_their_website_is_read_then_a_demo_and_a_pitch_are_made_once(admin, maps
     # the email goes once
     assert "not set up" in admin.post(f"/admin/prospects/{smile['id']}/email", json={}).json()["detail"]
     sent = []
-    monkeypatch.setattr(reports, "mail_ready", lambda: True)
-    monkeypatch.setattr(reports, "send_mail", lambda to, subject, html: sent.append((to, subject, html)) or True)
+    monkeypatch.setattr(reports, "mail_ready", lambda *a, **k: True)
+    monkeypatch.setattr(reports, "send_mail", lambda to, subject, html, company=None: sent.append((to, subject, html)) or True)
     assert admin.post(f"/admin/prospects/{smile['id']}/email", json={}).status_code == 200
     assert sent[0][0] == ["reception@marinasmile.ae"] and f'<a href="{made["page"]}">' in sent[0][2]
     assert "already emailed" in admin.post(f"/admin/prospects/{smile['id']}/email", json={}).json()["detail"]

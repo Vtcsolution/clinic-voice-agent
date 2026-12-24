@@ -89,6 +89,9 @@ class Company(Base):
     billing: Mapped[dict | None] = mapped_column(JSON, default=dict, nullable=True)  # payment reminders already sent
     ai: Mapped[dict | None] = mapped_column(JSON, default=dict, nullable=True)      # their own AI: provider, tier (cheap|best|custom), model, on
     ai_key: Mapped[str] = mapped_column(Text, default="")                           # their own AI key, encrypted
+    smtp: Mapped[dict | None] = mapped_column(JSON, default=dict, nullable=True)    # their own email sending: host, port, user, from, name
+    smtp_password: Mapped[str] = mapped_column(Text, default="")                    # encrypted
+    checks: Mapped[dict | None] = mapped_column(JSON, default=dict, nullable=True)  # the last test of each connection (integrations.py)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = _created()
 
