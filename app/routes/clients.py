@@ -1,12 +1,12 @@
 """Connect, updates and appearance for a business; the parent panel (clients, start a plan, renew, updates) for the platform."""
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import Response
+from fastapi.responses import RedirectResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import clients, integrations, llm, plans
+from .. import billing, clients, integrations, llm, plans
 from ..security import encrypt
 from ..deps import Me, db_session, member, no_cross_site, owner, platform_admin
 from ..models import Announcement, Company
@@ -213,6 +213,70 @@ def renew(company_id: int, body: StartIn, me: Me = Depends(platform_admin), db: 
     out = clients.go_live(db, c, plan, body.days, extend=True)
     clients.renewed(db, c)
     return {"ok": True, **out}
+
+
+# ------------------------------------------------------------------ paying: PayPal by itself, Payoneer and bank with one OK
+
+@router.get("/api/pay")
+def pay_state(me: Me = Depends(member), db: Session = Depends(db_session)) -> dict:
+    return billing.state(me.company)
+
+
+class PayIn(BaseModel):
+    plan: str = Field(max_length=20)
+    method: str = Field(default="", max_length=20)
+    reference: str = Field(default="", max_length=120)
+
+
+def _plan(plan: str) -> str:
+    if plan not in plans.PAID:
+        raise HTTPException(status_code=422, detail="Pick a plan.")
+    return plan
+
+
+@router.post("/api/pay/paypal")
+def pay_paypal(body: PayIn, me: Me = Depends(owner), db: Session = Depends(db_session)) -> dict:
+    c = db.get(Company, me.company.id)
+    try:
+        return {"ok": True, "url": billing.paypal_start(db, c, _plan(body.plan))}
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.get("/pay/paypal/return")
+def paypal_back(token: str = "", db: Session = Depends(db_session)) -> RedirectResponse:
+    """PayPal sends the payer back here. The order is read from PayPal itself; the browser is not trusted."""
+    ok = False
+    if token and len(token) < 60 and token.replace("-", "").isalnum():
+        try:
+            ok = billing.paypal_finish(db, token) is not None
+        except RuntimeError:
+            ok = False
+    return RedirectResponse(f"/app#plan/{'paid' if ok else 'check'}", status_code=303)
+
+
+@router.post("/api/pay/manual")
+def pay_manual(body: PayIn, me: Me = Depends(owner), db: Session = Depends(db_session)) -> dict:
+    if len(body.reference.strip()) < 3:
+        raise HTTPException(status_code=422, detail="Type the payment reference or transfer number.")
+    c = db.get(Company, me.company.id)
+    try:
+        return {"ok": True, **billing.claim(db, c, _plan(body.plan), body.method, body.reference)}
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+class DecideIn(BaseModel):
+    received: bool
+
+
+@router.post("/admin/clients/{company_id}/payment")
+def payment_decision(company_id: int, body: DecideIn, me: Me = Depends(platform_admin), db: Session = Depends(db_session)) -> dict:
+    c = _company(db, company_id)
+    try:
+        return {"ok": True, **billing.decide(db, c, body.received)}
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.get("/admin/updates")

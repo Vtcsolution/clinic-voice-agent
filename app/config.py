@@ -56,6 +56,12 @@ class Settings:
     smtp_from: str
     # pay links shown on the Plan page, one per plan
     pay_links: dict
+    # clients pay by themselves (billing.py): PayPal is checked by itself; Payoneer and bank details are shown to the client
+    paypal_client_id: str
+    paypal_secret: str
+    paypal_mode: str
+    payoneer_details: str
+    bank_details: str
     meta_pixel_id: str
     # the Greatodeal website asks for demos with this shared key (routes/partner.py)
     partner_key: str
@@ -90,6 +96,11 @@ def settings() -> Settings:
         smtp_password=_get("SMTP_PASSWORD"),
         smtp_from=_get("SMTP_FROM") or _get("SMTP_USER"),
         pay_links={k: _get(f"PAY_LINK_{k.upper()}") for k in ("starter", "growth", "pro")},
+        paypal_client_id=_get("PAYPAL_CLIENT_ID"),
+        paypal_secret=_get("PAYPAL_SECRET"),
+        paypal_mode="sandbox" if _get("PAYPAL_MODE").lower() == "sandbox" else "live",
+        payoneer_details=_get("PAYONEER_DETAILS"),
+        bank_details=_get("BANK_DETAILS"),
         meta_pixel_id=_get("META_PIXEL_ID"),
         partner_key=_get("PARTNER_KEY"),
     )

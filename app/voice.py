@@ -135,6 +135,37 @@ def setup_agents() -> list[str]:
     return done
 
 
+def signature() -> str:
+    """A fingerprint of what the call agents are told and can do. It changes when an update changes them."""
+    import hashlib
+
+    parts = [[llm_body(n), agent_body(n, "", "")] for n in NICHES.values()]
+    return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def auto_setup() -> str:
+    """After an update the call agents get the new words and tools by themselves (no button). Returns what happened."""
+    s = settings()
+    if not s.retell_api_key or not s.public_base_url.startswith("https://"):
+        return "off"
+    sig = signature()
+    with session() as db:
+        have = all(stored(db, agent_key(n.key)) for n in NICHES.values())
+        if have and stored(db, "voice_sig") == sig:
+            return "same"
+    try:
+        setup_agents()
+    except Exception as exc:  # noqa: BLE001 - tried again next hour; the admin sees why on Connections
+        with session() as db:
+            store(db, "voice_auto_error", str(exc)[:300])
+        return "failed"
+    with session() as db:
+        store(db, "voice_sig", sig)
+        store(db, "voice_auto_error", "")
+        store(db, "voice_auto_at", datetime.now(timezone.utc).isoformat())
+    return "updated"
+
+
 # ------------------------------------------------------------------ which company a call belongs to
 
 def company_of_call(db: Session, call: dict) -> Company | None:

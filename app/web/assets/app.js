@@ -1234,8 +1234,11 @@ PAGES.platform = async (v) => {
       h("p", { class: "soft small" }, c.what),
       btn(c.on ? "Change" : "Add", () => connectionDialog(c), c.on ? "small" : "small primary")))),
     h("div", { class: "cols", style: "margin-top:16px" },
-      panel("Voice agents (one per business type)", d.voice_agents.map((a) => h("div", { class: "item" }, pill(a.agent_id ? "Ready" : "Not set up", a.agent_id ? "ok" : ""),
-        h("div", { class: "grow" }, h("div", { class: "t" }, a.niche), h("div", { class: "m" }, a.agent_id))))),
+      panel("Voice agents (one per business type)", [
+        h("div", { class: d.voice_auto.error ? "bad-text small" : "muted small" }, d.voice_auto.error ? `Automatic update failed: ${d.voice_auto.error}. Tried again every hour.`
+          : d.voice_auto.at ? `Updated by itself ${ago(d.voice_auto.at)}. After each CRM update they get the new words and tools by themselves.` : "They update by themselves after each CRM update."),
+        ...d.voice_agents.map((a) => h("div", { class: "item" }, pill(a.agent_id ? "Ready" : "Not set up", a.agent_id ? "ok" : ""),
+        h("div", { class: "grow" }, h("div", { class: "t" }, a.niche), h("div", { class: "m" }, a.agent_id))))]),
       panel("Addresses to paste into Meta", [h("div", { class: "facts" },
         h("div", { class: "kv" }, h("span", {}, "Your address"), h("span", {}, d.public_base_url || "not set")),
         h("div", { class: "kv" }, h("span", {}, "WhatsApp webhook"), h("span", { class: "small" }, d.whatsapp_webhook)),
@@ -1458,8 +1461,37 @@ PAGES.automation = async (v) => {
 
 // ---------------------------------------------------------------- plan
 
-PAGES.plan = async (v) => {
-  const d = await api("/api/plan");
+function payDialog(x, pay) {
+  const due = pay.dues[x.key];
+  const m = pay.methods;
+  const ref = (method) => input("reference", "", { placeholder: method === "bank" ? "Transfer number or reference" : "Payoneer payment ID or reference", maxlength: 120 });
+  const manual = (method, title, details) => {
+    const box = ref(method);
+    return h("div", { class: "pay-way" }, h("b", {}, title), h("div", { class: "pay-details" }, details),
+      h("div", { class: "muted small" }, `Send $${due.amount}, then type the reference and press the button. Your plan starts at once; we confirm the payment within a day.`),
+      box, btn(`I paid by ${title}`, () => act(async () => {
+        const o = await api("/api/pay/manual", "POST", { plan: x.key, method, reference: box.value });
+        flash(`Thank you. Your plan is on until ${o.until} while we confirm the payment.`);
+        document.querySelector("dialog")?.close();
+        await render();
+      })));
+  };
+  dialog(`${x.label} plan: $${due.amount}`, [
+    h("p", { class: "soft small", style: "margin:0" }, `${due.words}. Paid for 30 days; we remind you before the next month.`),
+    pay.pending ? h("div", { class: "demo-band" }, `Your payment by ${pay.pending.method} (reference ${pay.pending.reference}) is being checked.`) : null,
+    m.paypal ? h("div", { class: "pay-way" }, h("b", {}, "PayPal or card"), h("div", { class: "muted small" }, "Your plan starts the moment the payment goes through."),
+      btn("Pay with PayPal or card", () => act(async () => { const o = await api("/api/pay/paypal", "POST", { plan: x.key }); location.href = o.url; }), "primary")) : null,
+    m.payoneer && !pay.pending ? manual("payoneer", "Payoneer", m.payoneer) : null,
+    m.bank && !pay.pending ? manual("bank", "Bank transfer", m.bank) : null,
+  ], null);
+}
+
+PAGES.plan = async (v, arg) => {
+  const [d, pay] = await Promise.all([api("/api/plan"), api("/api/pay").catch(() => null)]);
+  const canPay = pay && (pay.methods.paypal || pay.methods.payoneer || pay.methods.bank) && S.me.user.role !== "staff";
+  if (arg === "paid") flash("Payment received. Thank you: your plan is on.");
+  if (arg === "check") flash("We are checking your payment with PayPal. Your plan switches on within a few minutes.");
+  if (arg) history.replaceState(null, "", "#plan");
   const p = d.plan;
   const demo = p.key === "demo";
   const name = S.me.company.name;
@@ -1497,10 +1529,12 @@ PAGES.plan = async (v) => {
         dialog(`Thank you: ${x.label} plan`, [
           h("p", {}, "Our team is told and contacts you shortly. When the plan starts, this demo becomes your own workspace: the sample data goes and everything you set up stays."),
           h("p", { class: "soft small" }, "Then you connect your website, WhatsApp or Facebook in two minutes on the Connect page, and your leads come in by themselves."),
-          o.pay_link ? h("a", { class: "btn primary", href: o.pay_link, target: "_blank", rel: "noopener" }, "Pay now and start today") : null,
+          canPay ? btn("Pay now and start today", () => payDialog(x, pay), "primary") : o.pay_link ? h("a", { class: "btn primary", href: o.pay_link, target: "_blank", rel: "noopener" }, "Pay now and start today") : null,
           o.whatsapp ? h("a", { class: "btn", href: waLink(o.whatsapp, `Hello, this is ${name}. I chose the ${x.label} plan.`), target: "_blank", rel: "noopener" }, icon("chat"), "Message us on WhatsApp") : null,
         ], null);
-      }), d.chosen === x.key ? "" : "primary"), ask(x, el));
+      }), d.chosen === x.key ? "" : "primary"), canPay ? btn("Pay and start now", () => payDialog(x, pay), d.chosen === x.key ? "primary" : "") : null, ask(x, el));
+    } else if (canPay) {
+      el.append(btn(x.key === p.key ? "Pay for next month" : `Switch to ${x.label}`, () => payDialog(x, pay), x.key === p.key ? "primary" : ""));
     } else {
       el.append(x.pay_link ? h("a", { class: "btn primary", href: x.pay_link, target: "_blank", rel: "noopener" }, "Pay for this plan") : ask(x, el));
     }
@@ -1513,7 +1547,10 @@ PAGES.plan = async (v) => {
       bar("AI chat replies", p.used.ai_replies, p.limits.ai_replies), bar("People", p.used.users, p.limits.users))),
     p.calls_ok && p.chats_ok ? null : h("div", { class: "demo-band" }, "A limit is reached. The AI agents pause for the part that is used up; your team can still answer by hand. Upgrade to continue."),
     h("div", { class: "plans" }, ...d.plans.map(card)),
-    h("p", { class: "muted small" }, demo ? "Press Choose this plan, or ask on WhatsApp or by email. Our team contacts you back and starts it." : "After you pay, the plan is switched on by our team, usually the same day.")].filter(Boolean);
+    pay?.pending ? h("div", { class: "demo-band" }, `Your payment by ${pay.pending.method} (reference ${pay.pending.reference}) is being checked. Your plan is on meanwhile.`) : null,
+    pay?.refused ? h("div", { class: "demo-band" }, "We could not find your last payment. Please pay again, or reply to our email with the receipt.") : null,
+    h("p", { class: "muted small" }, canPay ? "Pay on this page: the plan starts or renews by itself. We remind you by email before each new month."
+      : demo ? "Press Choose this plan, or ask on WhatsApp or by email. Our team contacts you back and starts it." : "After you pay, the plan is switched on by our team, usually the same day.")].filter(Boolean);
 };
 
 // ---------------------------------------------------------------- find businesses (platform admin)
@@ -1835,13 +1872,16 @@ PAGES.clients = async (v, show = "live") => {
   }, renew ? "Renew" : "Start plan");
   v.body = [
     h("div", { class: "stats" }, stat(t.live, "live clients"), stat(`$${t.monthly.toLocaleString()}`, "a month"), stat(t.due_soon, "due in 7 days", t.due_soon ? "warn" : ""),
-      stat(t.overdue, "overdue", t.overdue ? "bad" : ""), stat(t.chose, "demos that chose a plan", t.chose ? "warn" : "")),
+      stat(t.overdue, "overdue", t.overdue ? "bad" : ""), stat(t.chose, "demos that chose a plan", t.chose ? "warn" : ""), stat(t.to_check, "payments to check", t.to_check ? "warn" : "")),
     h("div", { class: "tabs" }, h("a", { class: show !== "demos" ? "on" : "", href: "#clients" }, `Clients (${d.clients.filter((c) => !c.is_demo).length})`),
       h("a", { class: show === "demos" ? "on" : "", href: "#clients/demos" }, `Demos (${t.demos})`)),
     h("div", { class: "card tablewrap" }, list.length ? h("table", { class: "t" },
       h("thead", {}, h("tr", {}, ...["Client", "Package", "Days left", "Call minutes", "AI replies", "Connected", ""].map((x) => h("th", {}, x)))),
       h("tbody", {}, ...list.map((c) => h("tr", {},
-        h("td", {}, h("b", {}, c.name), " ", pill(...STATUS[c.status]), h("div", { class: "muted small" }, `${c.city}${c.last_active ? `, active ${ago(c.last_active)}` : ""}`)),
+        h("td", {}, h("b", {}, c.name), " ", pill(...STATUS[c.status]), c.pending ? pill("Payment to check", "hot") : null,
+          h("div", { class: "muted small" }, `${c.city}${c.last_active ? `, active ${ago(c.last_active)}` : ""}`),
+          c.pending ? h("div", { class: "small" }, `$${c.pending.amount} by ${c.pending.method}, ref ${c.pending.reference}, ${ago(c.pending.at)}`)
+            : c.last_paid ? h("div", { class: "muted small" }, `Last paid $${c.last_paid.amount} by ${c.last_paid.method}, ${ago(c.last_paid.at)}`) : null),
         h("td", {}, c.is_demo ? (c.chosen_plan ? pill(`Chose ${c.chosen_label}`, "follow_up") : h("span", { class: "muted small" }, "Not chosen yet")) : c.plan_label,
           c.monthly ? h("div", { class: "muted small" }, `$${c.monthly} a month`) : null),
         h("td", {}, c.days_left == null ? "" : c.days_left < 0 ? h("b", { class: "bad-text" }, `${-c.days_left} days late`) : `${c.days_left} days`,
@@ -1851,6 +1891,8 @@ PAGES.clients = async (v, show = "live") => {
         h("td", { class: "small" }, c.connected.length ? c.connected.join(", ") : h("span", { class: "muted" }, "Nothing yet"),
           c.own_ai ? h("div", { class: "muted" }, `Own AI key: ${c.own_ai}`) : null),
         h("td", {}, h("div", { class: "row-btns" },
+          c.pending ? btn("Payment received", () => act(() => api(`/admin/clients/${c.id}/payment`, "POST", { received: true }), "Confirmed. The month is complete."), "small primary") : null,
+          c.pending ? btn("Not received", () => { if (confirm(`Stop the plan for ${c.name}? They are emailed that the payment was not found.`)) act(() => api(`/admin/clients/${c.id}/payment`, "POST", { received: false }), "Stopped. They were emailed."); }, "small danger") : null,
           c.is_demo ? btn("Start plan", () => startDlg(c), c.chosen_plan ? "small primary" : "small") : btn("Renew", () => startDlg(c, true), "small"),
           c.owner_email ? h("a", { class: "btn small", href: `mailto:${c.owner_email}` }, "Email") : null)))))) : h("div", { class: "blank" }, show === "demos" ? "No demos." : "No clients yet. Start a plan from the Demos tab.")),
   ];

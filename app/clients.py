@@ -32,7 +32,7 @@ def choose(db: Session, c: Company, plan: str) -> None:
     c.chosen_plan, c.chosen_at = plan, datetime.now(timezone.utc)
     _tell_team(f"{c.name} chose the {plans.PLANS[plan]['label']} plan",
                f"<p>{c.name} ({c.city}) pressed <b>Choose {plans.PLANS[plan]['label']}</b> in their demo.</p>"
-               f"<p>Open the Clients page and press <b>Start plan</b> once they have paid.</p>")
+               f"<p>They can pay on their Plan page; the plan then starts by itself (PayPal), or you confirm a Payoneer or bank payment with one button.</p>")
 
 
 def clear_samples(db: Session, c: Company) -> int:
@@ -231,13 +231,16 @@ def client_rows(db: Session) -> dict:
             "owner_email": u.email if u and not u.email.endswith(".demo") else "",
             "monthly": plans.PLANS[key]["price"] if key in plans.PAID else 0,
             "own_ai": (c.ai or {}).get("provider", "") if c.ai_key else "",
+            "pending": (c.billing or {}).get("pending"),
+            "last_paid": ((c.billing or {}).get("paid") or [None])[-1],
         })
     live = [r for r in out if not r["is_demo"]]
     return {"clients": out, "currency": plans.CURRENCY,
             "totals": {"live": sum(1 for r in live if r["status"] in ("active", "due_soon", "overdue")),
                        "monthly": money, "due_soon": sum(1 for r in live if r["status"] == "due_soon"),
                        "overdue": sum(1 for r in live if r["status"] == "overdue"),
-                       "demos": sum(1 for r in out if r["is_demo"]), "chose": sum(1 for r in out if r["is_demo"] and r["chosen_plan"])}}
+                       "demos": sum(1 for r in out if r["is_demo"]), "chose": sum(1 for r in out if r["is_demo"] and r["chosen_plan"]),
+                       "to_check": sum(1 for r in out if r["pending"])}}
 
 
 # ------------------------------------------------------------------ updates to clients
@@ -315,7 +318,10 @@ def bill_note(c: Company, today: date | None = None) -> dict | None:
         text = f"Your {label} plan ends today. Renew to keep the AI agents working."
     else:
         text = f"Your {label} plan renews on {c.paid_until:%d %B} ({left} day{'s' if left != 1 else ''} left)."
-    return {"text": text, "days_left": left, "pay_link": settings().pay_links.get(c.plan, ""), "late": left < 0}
+    from . import billing
+
+    link = f"{settings().public_base_url}/app#plan" if billing.any_method() else settings().pay_links.get(c.plan, "")
+    return {"text": text, "days_left": left, "pay_link": link, "late": left < 0}
 
 
 def send_reminders(db: Session, today: date | None = None) -> int:
@@ -343,6 +349,50 @@ def send_reminders(db: Session, today: date | None = None) -> int:
         if _mail([u.email], ("Your plan has ended" if note["late"] else "Your plan renews soon") + f": {c.name}", f"<p>Hi,</p><p>{note['text']}</p>{pay}"):
             done["sent"] = [*done.get("sent", [])[-30:], mark]
             c.billing = done
+            sent += 1
+    return sent
+
+
+def _owner(db: Session, c: Company) -> User | None:
+    u = db.scalar(select(User).where(User.company_id == c.id, User.role == "owner", User.active.is_(True)).order_by(User.id))
+    return u if u and "@" in u.email and not u.email.endswith(".demo") else None
+
+
+# ------------------------------------------------------------------ a new client who has not connected anything yet
+
+NUDGE_DAYS = (2, 5, 10)
+
+
+def nudge_connect(db: Session, now: datetime | None = None) -> int:
+    """Days 2, 5 and 10 after going live, while nothing brings leads in yet: one email with the simple steps."""
+    if not mail_ready():
+        return 0
+    now = now or datetime.now(timezone.utc)
+    sent = 0
+    for c in db.scalars(select(Company).where(Company.is_demo.is_(False), Company.active.is_(True), Company.live_at.is_not(None))):
+        days = (now - aware(c.live_at)).days
+        b = dict(c.billing or {})
+        due = [d for d in NUDGE_DAYS if d <= days and d not in b.get("nudged", [])]
+        if not due:
+            continue
+        b["nudged"] = sorted({*b.get("nudged", []), *due})
+        c.billing = b
+        st = connect_state(db, c)
+        if any(x["connected"] for x in st["sources"] if x["key"] not in ("calls", "other")):
+            continue
+        u = _owner(db, c)
+        if u is None:
+            continue
+        base = settings().public_base_url
+        link = f"{base}/go/{demo.magic_link(db, u, 'invite', days=7)}"
+        code = _html(st["snippet"])
+        if _mail([u.email], f"One step left: connect {c.name} so your leads come in",
+                 f"<p>Hi,</p><p>Your AI agents are ready, but no leads reach them yet. Pick one, it takes two minutes:</p><ul>"
+                 f"<li><b>Your website:</b> add this one line just above &lt;/body&gt; (or send it to your web developer):<br>"
+                 f"<code style=\"font-size:12px\">{code}</code><br>WordPress: download the plugin on the Connect page instead.</li>"
+                 f"<li><b>WhatsApp or Facebook:</b> open Integrations, paste two values, press Test.</li></ul>"
+                 f'<p><a href="{link}">Open your Connect page</a> (this link signs you in)</p>'
+                 f"<p>Stuck? Reply to this email and we connect it for you.</p>"):
             sent += 1
     return sent
 

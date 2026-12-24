@@ -107,10 +107,45 @@ def payment_reminders() -> int:
         return clients.send_reminders(db)
 
 
+def nudge_new_clients() -> int:
+    from . import clients
+
+    with session() as db:
+        return clients.nudge_connect(db)
+
+
+def paypal_orders() -> int:
+    from . import billing
+
+    with session() as db:
+        return billing.check_open_orders(db)
+
+
+def payments_to_check() -> int:
+    """Once a day (09:00 server time) the team is reminded of Payoneer and bank payments that wait for the OK."""
+    from datetime import datetime
+
+    from . import billing, voice
+
+    with session() as db:
+        today = datetime.now().date().isoformat()
+        if datetime.now().hour < 9 or voice.stored(db, "pay_remind_on") == today:
+            return 0
+        voice.store(db, "pay_remind_on", today)
+        return billing.remind_team(db)
+
+
+def voice_agents() -> str:
+    from . import voice
+
+    return voice.auto_setup()
+
+
 async def forever() -> None:
     tick = 0
     while True:
-        for every, job in ((1, send_reminders), (1, run_automations), (2, read_mailboxes), (5, send_queued_emails), (10, weekly_reports), (60, payment_reminders)):
+        for every, job in ((1, send_reminders), (1, run_automations), (2, read_mailboxes), (5, send_queued_emails), (10, weekly_reports), (60, payment_reminders),
+                           (60, nudge_new_clients), (5, paypal_orders), (30, payments_to_check), (60, voice_agents)):
             if tick % every:
                 continue
             try:

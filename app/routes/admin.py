@@ -214,6 +214,7 @@ def platform(me: Me = Depends(platform_admin), db: Session = Depends(db_session)
             "fields": [{"name": "username", "label": "Username", "secret": True, "needed": True, "set": _tm_ready(db), "value": ""},
                        {"name": "password", "label": "Password", "secret": True, "needed": True, "set": _tm_ready(db), "value": ""}]}],
         "voice_agents": [{"niche": n.label, "agent_id": voice.stored(db, voice.agent_key(n.key))} for n in NICHES.values()],
+        "voice_auto": {"at": voice.stored(db, "voice_auto_at"), "error": voice.stored(db, "voice_auto_error")},
         "chat_model": s.chat_model, "voice_languages": s.voice_languages, "public_base_url": s.public_base_url,
         "whatsapp_webhook": f"{s.public_base_url}/whatsapp/webhook", "meta_webhook": f"{s.public_base_url}/meta/webhook",
         "demo_page": f"{s.public_base_url}/demo",
