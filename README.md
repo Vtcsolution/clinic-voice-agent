@@ -107,6 +107,21 @@ gets a demo with their business name in a minute, and becomes a lead in your own
 company named after BRAND, niche "Other services"), with the ad that brought them. Connect your own
 WhatsApp, Facebook page and templates in that workspace so they are answered at once too.
 
+## From demo to client, without setting anything up by hand
+
+1. A prospect gets a demo. On its Plan page they press **Choose this plan** (prices: set-up once + monthly, USD).
+2. You see it on **Clients** (platform menu), Demos tab. After they pay, press **Start plan**: the demo becomes their
+   workspace, the sample data goes, their services and settings stay, and the owner gets a welcome email.
+3. The client opens **Connect** and links their leads themselves: one code for any website (WordPress plugin download,
+   Shopify, Wix, Squarespace, Webflow, Tag Manager or any site), which adds the AI chat and sends every contact form
+   in as a lead; WhatsApp and Facebook with two fields each; Zapier or a developer through the lead address.
+4. **Clients** shows every client's package, days left, call minutes and AI replies used, and what is connected,
+   never their customers or messages. **Renew** adds a month and thanks them. Reminders go by email 7, 3 and 1 days
+   before the paid-until day, on the day and after it, and a band on their dashboard says it.
+5. **Updates to clients** sends news or a new feature to all clients or only some plans (shown in their dashboard,
+   emailed if ticked).
+6. Each business can change its colours, sidebar, icons, font, logo and menu names on **Appearance**.
+
 ## Plans
 
 Demo and trial are capped (call minutes and AI replies), so a shared link cannot run up costs.

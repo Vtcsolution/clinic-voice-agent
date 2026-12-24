@@ -149,6 +149,7 @@ class LeadIn(BaseModel):
     ad: str = Field(default="", max_length=200)
     campaign: str = Field(default="", max_length=200)
     website: str = Field(default="", max_length=10)     # a trap: people leave it empty, robots fill it
+    page: str = Field(default="", max_length=300)       # the page of their website the form was on (the chat code sends it)
 
 
 lead_limit = Limiter(20, 10 * 60)
@@ -165,7 +166,12 @@ def lead_in(key: str, body: LeadIn, request: Request, later: BackgroundTasks) ->
             raise HTTPException(status_code=404, detail="Not found.")
         if not (body.phone.strip() or body.email.strip()):
             raise HTTPException(status_code=422, detail="A phone number or an email is needed.")
+        if body.page:
+            from datetime import datetime, timezone
+
+            company.site_seen_at = datetime.now(timezone.utc)   # the code on their website sent it: connected
         leads.take(db, company, name=body.name, phone=body.phone, email_addr=body.email, message=body.message,
-                   origin=body.source or "the website form", source="ad" if body.ad or body.campaign else "form",
+                   origin=(body.source or "the website form") + (f" ({body.page[:120]})" if body.page else ""),
+                   source="ad" if body.ad or body.campaign else "form",
                    ad_name=body.ad, campaign=body.campaign)
     return {"ok": True}

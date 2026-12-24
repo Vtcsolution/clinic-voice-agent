@@ -84,10 +84,17 @@ def magic(token: str, request: Request, db: Session = Depends(db_session)):
 
 
 @router.get("/auth/me")
-def me(who: Me = Depends(current)) -> dict:
+def me(who: Me = Depends(current), db: Session = Depends(db_session)) -> dict:
+    from .. import clients
+
     c = who.company
     n = niche(c.niche) if c else None
     return {
+        "theme": (c.theme or {}) if c else {},
+        "bill": clients.bill_note(c) if c else None,
+        "updates": [u for u in clients.updates_for(db, c) if not u["seen"]][:3] if c else [],
+        "needs_connect": bool(c and not c.is_demo and not any(s["connected"] for s in clients.connect_state(db, c)["sources"])),
+        "whatsapp": settings().contact_whatsapp,
         "user": {"id": who.user.id, "name": who.user.name, "email": who.user.email, "role": who.user.role,
                  "has_password": bool(who.user.password_hash)},
         "company": None if c is None else {

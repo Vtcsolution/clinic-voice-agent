@@ -1,5 +1,6 @@
-// The chat bubble for a business's own website:
+// The chat bubble for a business's own website, and every contact form on it sent to the CRM as a lead:
 //   <script src="https://crm.example.com/widget.js" data-key="CHAT_KEY" async></script>
+// data-forms="off" keeps the forms out; data-chat="off" hides the bubble and only captures forms.
 (() => {
   const me = document.currentScript || document.querySelector("script[data-key][src*='widget.js']");
   if (!me || window.__crmChat) return;
@@ -12,6 +13,40 @@
   const T = ar
     ? { chat: "محادثة", fast: "نرد عادةً فوراً", write: "اكتب رسالة", send: "إرسال", down: "المحادثة غير متاحة الآن.", typing: "يكتب...", open: "تحدث معنا" }
     : { chat: "Chat", fast: "Usually answers at once", write: "Write a message", send: "Send", down: "The chat is not available right now.", typing: "is writing...", open: "Chat with us" };
+  // ---- every contact form on the site becomes a lead (WordPress, Shopify, Wix, any builder)
+  if (me.dataset.forms !== "off") {
+    const pick = (form, test) => {
+      for (const el of form.querySelectorAll("input, textarea, select")) {
+        const words = `${el.name} ${el.id} ${el.type} ${el.placeholder || ""} ${el.getAttribute("autocomplete") || ""} ${el.getAttribute("aria-label") || ""}`.toLowerCase();
+        if (el.value && test(words, el)) return el.value.trim();
+      }
+      return "";
+    };
+    const secret = /pass|card|cvv|cvc|ccnum|cc-|iban|ssn|security/;
+    let lastSent = "";
+    document.addEventListener("submit", (e) => {
+      const form = e.target;
+      if (!(form instanceof HTMLFormElement) || form.closest("[data-crm-skip]")) return;
+      if ([...form.elements].some((el) => el.type === "password" || secret.test(`${el.name} ${el.id} ${el.getAttribute("autocomplete") || ""}`.toLowerCase()))) return;
+      const email = pick(form, (w, el) => el.type === "email" || /e-?mail/.test(w));
+      const phone = pick(form, (w, el) => el.type === "tel" || /phone|mobile|tel|whatsapp|cell/.test(w));
+      if (!email && !phone) return;          // a search box or a newsletter without contact: nothing to follow up
+      const first = pick(form, (w) => /first.?name|fname|given/.test(w));
+      const last = pick(form, (w) => /last.?name|lname|surname|family/.test(w));
+      const name = pick(form, (w) => /(^|\W)(your-)?name(\W|$)|full.?name|contact.?name/.test(w)) || [first, last].filter(Boolean).join(" ");
+      const message = pick(form, (w, el) => el.tagName === "TEXTAREA" || /message|comment|enquiry|inquiry|question|details|note/.test(w));
+      const sig = `${email}|${phone}`;
+      if (sig === lastSent) return;
+      lastSent = sig;
+      fetch(`${base}/leads/${key}`, {
+        method: "POST", keepalive: true, headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: name.slice(0, 160), email: email.slice(0, 200), phone: phone.slice(0, 40), message: message.slice(0, 1000),
+          source: "Website form", page: location.href.slice(0, 300) }),
+      }).catch(() => {});
+    }, true);
+  }
+  if (me.dataset.chat === "off") return;
+
   const store = `crm-chat-${key}`;
   let visitor = localStorage.getItem(store) || "", after = 0, started = false, agent = "Assistant";
 

@@ -81,6 +81,12 @@ class Company(Base):
     # demo workspaces made for a prospect
     is_demo: Mapped[bool] = mapped_column(Boolean, default=False)
     prospect_email: Mapped[str] = mapped_column(String(200), default="")
+    chosen_plan: Mapped[str] = mapped_column(String(20), default="")      # the package a demo picked, waiting for "Start plan"
+    chosen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    live_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)   # when the demo became the client's workspace
+    site_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)   # our code was found on their website
+    theme: Mapped[dict | None] = mapped_column(JSON, default=dict, nullable=True)   # colours, sidebar, icons, menu names (clients.clean_theme)
+    billing: Mapped[dict | None] = mapped_column(JSON, default=dict, nullable=True)  # payment reminders already sent
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = _created()
 
@@ -393,4 +399,25 @@ class Visit(Base):
     referrer: Mapped[str] = mapped_column(String(300), default="")
     hits: Mapped[int] = mapped_column(Integer, default=1)
     last_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = _created()
+
+
+class Announcement(Base):
+    """News from the platform to its clients: a new feature, a change. Shown in their bell, emailed if asked."""
+    __tablename__ = "announcements"
+    id: Mapped[int] = _id()
+    title: Mapped[str] = mapped_column(String(160))
+    body: Mapped[str] = mapped_column(Text, default="")
+    link: Mapped[str] = mapped_column(String(400), default="")
+    plans: Mapped[list | None] = mapped_column(JSON, default=list, nullable=True)   # empty = every plan
+    to_demos: Mapped[bool] = mapped_column(Boolean, default=False)
+    emailed: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = _created()
+
+
+class AnnouncementSeen(Base):
+    __tablename__ = "announcement_seen"
+    id: Mapped[int] = _id()
+    company_id: Mapped[int] = _company()
+    announcement_id: Mapped[int] = mapped_column(ForeignKey("announcements.id", ondelete="CASCADE"), index=True)
     created_at: Mapped[datetime] = _created()

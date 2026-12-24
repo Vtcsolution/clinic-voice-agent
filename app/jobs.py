@@ -100,10 +100,17 @@ def weekly_reports() -> int:
         return reports.send_weekly(db)
 
 
+def payment_reminders() -> int:
+    from . import clients
+
+    with session() as db:
+        return clients.send_reminders(db)
+
+
 async def forever() -> None:
     tick = 0
     while True:
-        for every, job in ((1, send_reminders), (1, run_automations), (2, read_mailboxes), (5, send_queued_emails), (10, weekly_reports)):
+        for every, job in ((1, send_reminders), (1, run_automations), (2, read_mailboxes), (5, send_queued_emails), (10, weekly_reports), (60, payment_reminders)):
             if tick % every:
                 continue
             try:

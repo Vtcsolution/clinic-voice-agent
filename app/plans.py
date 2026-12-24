@@ -14,13 +14,15 @@ from .models import Call, Company, Conversation, Message, User
 from .security import aware
 
 TRIAL_DAYS = 14
+CURRENCY = "USD"
+# price: the monthly fee (hosting, minutes, replies, updates, support); setup: paid once. The same prices the website and Sara quote.
 PLANS: dict[str, dict] = {
-    "demo": {"label": "Demo", "price": 0, "call_minutes": 5, "ai_replies": 30, "users": 3},   # a short test, then "contact support"
-    "trial": {"label": "Free trial", "price": 0, "call_minutes": 60, "ai_replies": 500, "users": 3},
-    "starter": {"label": "Starter", "price": 499, "call_minutes": 60, "ai_replies": 1500, "users": 2},
-    "growth": {"label": "Growth", "price": 999, "call_minutes": 300, "ai_replies": 5000, "users": 5},
-    "pro": {"label": "Pro", "price": 1999, "call_minutes": 1000, "ai_replies": 20000, "users": 20},
-    "ended": {"label": "Ended", "price": 0, "call_minutes": 0, "ai_replies": 0, "users": 20},
+    "demo": {"label": "Demo", "price": 0, "setup": 0, "call_minutes": 5, "ai_replies": 30, "users": 3},   # a short test, then "contact support"
+    "trial": {"label": "Free trial", "price": 0, "setup": 0, "call_minutes": 60, "ai_replies": 500, "users": 3},
+    "starter": {"label": "Starter", "price": 79, "setup": 299, "call_minutes": 60, "ai_replies": 1500, "users": 2},
+    "growth": {"label": "Growth", "price": 139, "setup": 499, "call_minutes": 300, "ai_replies": 5000, "users": 5},
+    "pro": {"label": "Pro", "price": 199, "setup": 799, "call_minutes": 1000, "ai_replies": 20000, "users": 20},
+    "ended": {"label": "Ended", "price": 0, "setup": 0, "call_minutes": 0, "ai_replies": 0, "users": 20},
 }
 # What each plan does, in plain words, for the Plan page. A higher plan has everything of the one before it.
 _BASE = ["The AI answers your calls and chats, day and night", "It books sessions and appointments into your calendar", "Reminders before every booking, so fewer no-shows",

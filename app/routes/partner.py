@@ -267,8 +267,8 @@ def _ours(db: Session, company_id: int) -> Company:
 def plan_list() -> dict:
     """The paid plans with their price, what they include and the pay link, for the offer and the pilot emails."""
     links = settings().pay_links
-    return {"ok": True, "currency": "AED",
-            "plans": [{"key": k, "label": plans.PLANS[k]["label"], "price": plans.PLANS[k]["price"], "features": plans.FEATURES[k],
+    return {"ok": True, "currency": plans.CURRENCY,
+            "plans": [{"key": k, "label": plans.PLANS[k]["label"], "price": plans.PLANS[k]["price"], "setup": plans.PLANS[k]["setup"], "features": plans.FEATURES[k],
                        "call_minutes": plans.PLANS[k]["call_minutes"], "ai_replies": plans.PLANS[k]["ai_replies"], "users": plans.PLANS[k]["users"],
                        "pay_link": links.get(k, "")} for k in plans.PAID]}
 
@@ -290,10 +290,10 @@ def set_plan(company_id: int, body: PlanIn, db: Session = Depends(db_session)) -
 
     if body.plan not in plans.PAID:
         raise HTTPException(status_code=422, detail="Unknown plan.")
+    from .. import clients
+
     c = _ours(db, company_id)
-    today = schedule.now(c).date()
-    start = c.paid_until if body.extend and c.paid_until and c.paid_until > today else today
-    c.plan, c.paid_until, c.is_demo, c.active = body.plan, start + timedelta(days=body.days), False, True
+    clients.go_live(db, c, body.plan, body.days, body.extend, welcome=False)   # the website sends its own email
     u = db.scalar(select(User).where(User.company_id == c.id, User.role == "owner").order_by(User.id))
     base = settings().public_base_url
     return {"ok": True, "plan": c.plan, "label": plans.PLANS[c.plan]["label"], "paid_until": c.paid_until.isoformat(),

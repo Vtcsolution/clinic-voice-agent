@@ -1,0 +1,154 @@
+"""The parent panel and the client's own setup: choose a package, go live, connect, updates, reminders, appearance."""
+
+import io
+import zipfile
+from datetime import timedelta
+
+from tests.test_app import admin, env, make_company, owner_client  # noqa: F401
+
+
+def _company(company_id):
+    from app.db import session
+    from app.models import Company
+
+    with session() as db:
+        c = db.get(Company, company_id)
+        db.expunge(c)
+        return c
+
+
+def test_a_demo_chooses_a_package_and_one_step_makes_it_their_own_workspace(admin):
+    from sqlalchemy import func, select
+
+    from app.db import session
+    from app.models import Call, Contact, Item
+
+    made = make_company(admin, name="Bright Smiles", niche="clinic", email="owner@brightsmiles.example")
+    owner = owner_client(made["link"])
+    with session() as db:
+        seeded = db.scalar(select(func.count()).select_from(Contact).where(Contact.company_id == made["id"]))
+        names = [n for (n,) in db.execute(select(Contact.name).where(Contact.company_id == made["id"]).limit(3))]
+        items = db.scalar(select(func.count()).select_from(Item).where(Item.company_id == made["id"]))
+    assert seeded > 0 and items > 0
+
+    plan = owner.get("/api/plan").json()
+    assert plan["is_demo"] and plan["currency"] == "USD" and plan["plans"][1]["setup"] == 499
+    assert owner.post("/api/plan/choose", json={"plan": "nonsense"}).status_code == 422
+    assert owner.post("/api/plan/choose", json={"plan": "growth"}).status_code == 200
+    assert owner.get("/api/plan").json()["chosen"] == "growth"
+
+    # the parent panel: the demo chose Growth; package and use, never their customers
+    d = admin.get("/admin/clients").json()
+    row = next(c for c in d["clients"] if c["id"] == made["id"])
+    assert row["is_demo"] and row["chosen_plan"] == "growth" and d["totals"]["chose"] == 1
+    assert {"call_minutes", "call_limit", "ai_replies", "reply_limit", "days_left", "connected"} <= set(row)
+    text = admin.get("/admin/clients").text
+    assert not any(n and n in text for n in names), "a client's customers never show on the parent panel"
+    assert owner.get("/admin/clients").status_code in (401, 403)
+
+    # they paid: Start plan uses the package they chose
+    out = admin.post(f"/admin/clients/{made['id']}/start", json={}).json()
+    assert out["ok"] and out["plan"] == "growth" and out["cleared"] > 0
+    c = _company(made["id"])
+    assert not c.is_demo and c.plan == "growth" and c.chosen_plan == "" and c.live_at is not None
+    with session() as db:
+        assert db.scalar(select(func.count()).select_from(Contact).where(Contact.company_id == made["id"])) == 0
+        assert db.scalar(select(func.count()).select_from(Call).where(Call.company_id == made["id"])) == 0
+        assert db.scalar(select(func.count()).select_from(Item).where(Item.company_id == made["id"])) == items, "their services and prices stay"
+    row = next(x for x in admin.get("/admin/clients").json()["clients"] if x["id"] == made["id"])
+    assert row["status"] == "active" and row["plan_label"] == "Growth" and row["days_left"] == 30 and row["monthly"] == 139
+    assert owner.get("/auth/me").json()["needs_connect"] is True
+
+    # a renewal adds a month to what is still paid
+    renewed = admin.post(f"/admin/clients/{made['id']}/renew", json={}).json()
+    assert renewed["paid_until"] == (c.paid_until + timedelta(days=30)).isoformat()
+
+
+def test_connect_gives_one_code_and_a_form_on_their_website_is_a_lead(admin):
+    made = make_company(admin, name="Oak Dental", niche="clinic", demo=False, email="team@oak.example")
+    owner = owner_client(made["link"])
+    d = owner.get("/api/connect").json()
+    key = _company(made["id"]).chat_key
+    assert key in d["snippet"] and "widget.js" in d["snippet"] and d["lead_address"].endswith(f"/leads/{key}")
+    assert {p["key"] for p in d["platforms"]} >= {"wordpress", "shopify", "wix", "custom"}
+    assert not next(s for s in d["sources"] if s["key"] == "website")["connected"]
+    assert key in d["developer_note"]
+
+    z = zipfile.ZipFile(io.BytesIO(owner.get("/api/connect/wordpress.zip").content))
+    php = z.read(z.namelist()[0]).decode()
+    assert "wp_footer" in php and key in php
+
+    # the code on their website sends a contact form
+    r = admin.post(f"/leads/{key}", json={"name": "Jane Roe", "email": "jane@roe.example", "message": "Do you do implants?",
+                                          "source": "Website form", "page": "https://oak.example/contact"})
+    assert r.status_code == 200
+    site = next(s for s in owner.get("/api/connect").json()["sources"] if s["key"] == "website")
+    assert site["connected"] and site["last_lead"] and site["leads_30d"] == 1
+    assert owner.get("/auth/me").json()["needs_connect"] is False
+
+    js = admin.get("/widget.js").text if admin.get("/widget.js").status_code == 200 else admin.get("/static/widget.js").text
+    assert 'addEventListener("submit"' in js and "Website form" in js and "password" in js
+
+
+def test_appearance_is_the_business_own_and_only_safe_values_are_kept(admin):
+    made = make_company(admin, name="Rose Spa", niche="salon")
+    owner = owner_client(made["link"])
+    r = owner.put("/api/appearance", json={
+        "brand": "#7C3AED", "sidebar": "light", "icons": "bold", "density": "compact", "corners": "square", "font": "Serif",
+        "logo": "javascript:alert(1)", "sidebar_color": "red",
+        "menu": {"contacts": {"label": "Clients<script>", "icon": "star"}, "settings": {"hidden": True}, "campaigns": {"hidden": True}, "evil": {"label": "x"}},
+        "order": ["inbox", "contacts", "nope"]})
+    t = r.json()["theme"]
+    assert t["brand"] == "#7c3aed" and t["sidebar"] == "light" and t["icons"] == "bold" and t["font"] == "Serif"
+    assert "logo" not in t and "sidebar_color" not in t and "evil" not in t["menu"]
+    assert t["menu"]["contacts"] == {"label": "Clientsscript", "icon": "star"}
+    assert "hidden" not in t["menu"].get("settings", {}) and t["menu"]["campaigns"]["hidden"] is True
+    assert t["order"] == ["inbox", "contacts"]
+    assert owner.get("/auth/me").json()["theme"]["brand"] == "#7c3aed"
+    assert 'data-color="#7c3aed"' in owner.get("/api/connect").json()["snippet"]
+    css = admin.get("/static/ui.css").text
+    assert "th-side-light" in css and "th-square" in css
+
+
+def test_updates_reach_only_the_plans_picked(admin):
+    a = make_company(admin, name="Alpha Homes", niche="real_estate", demo=False, email="a@alpha.example")
+    b = make_company(admin, name="Beta Homes", niche="real_estate", demo=False, email="b@beta.example")
+    admin.post(f"/admin/clients/{a['id']}/start", json={"plan": "starter"})
+    admin.post(f"/admin/clients/{b['id']}/start", json={"plan": "growth"})
+    out = admin.post("/admin/updates", json={"title": "Auto call is here", "body": "Growth and Pro can now call new leads by itself.",
+                                             "plans": ["starter"]}).json()
+    assert out["ok"] and out["companies"] == 1
+    oa, ob = owner_client(a["link"]), owner_client(b["link"])
+    ua = oa.get("/auth/me").json()["updates"]
+    assert [u["title"] for u in ua] == ["Auto call is here"] and ob.get("/auth/me").json()["updates"] == []
+    assert oa.post(f"/api/updates/{ua[0]['id']}/seen", json={}).status_code == 200
+    assert oa.get("/auth/me").json()["updates"] == []
+    assert admin.get("/admin/updates").json()["updates"][0]["plans"] == ["starter"]
+    assert admin.post("/admin/updates", json={"title": "Bad", "body": "Bad link", "link": "javascript:x"}).status_code == 422
+
+
+def test_payment_reminders_go_once_on_the_days_before_and_the_dashboard_says_it(admin, monkeypatch):
+    from app import clients
+    from app.db import session
+    from app.models import Company
+
+    made = make_company(admin, name="Gamma Cars", niche="cars", demo=False, email="boss@gamma.example")
+    admin.post(f"/admin/clients/{made['id']}/start", json={"plan": "pro"})
+    sent = []
+    monkeypatch.setattr(clients, "mail_ready", lambda: True)
+    monkeypatch.setattr(clients, "_mail", lambda to, subject, html: sent.append((to, subject, html)) or True)
+
+    c = _company(made["id"])
+    three_before = c.paid_until - timedelta(days=3)
+    with session() as db:
+        assert clients.send_reminders(db, today=c.paid_until - timedelta(days=10)) == 0
+        assert clients.send_reminders(db, today=three_before) == 1
+        assert clients.send_reminders(db, today=three_before) == 0, "each reminder goes once"
+        assert clients.send_reminders(db, today=c.paid_until + timedelta(days=1)) == 1
+    assert sent[0][0] == ["boss@gamma.example"] and "3 days left" in sent[0][2] and "ended" in sent[1][1]
+
+    with session() as db:
+        row = db.get(Company, made["id"])
+        note = clients.bill_note(row, today=three_before)
+        assert note["days_left"] == 3 and not note["late"]
+        assert clients.bill_note(row, today=c.paid_until - timedelta(days=20)) is None

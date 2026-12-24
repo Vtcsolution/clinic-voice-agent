@@ -23,6 +23,12 @@ ADDED: list[tuple[str, str, str]] = [
     ("broadcasts", "opens", "INTEGER DEFAULT 0"),
     ("broadcasts", "send_at", "TIMESTAMP WITH TIME ZONE"),
     ("broadcast_sends", "opened", "BOOLEAN DEFAULT FALSE"),
+    ("companies", "chosen_plan", "VARCHAR(20) DEFAULT ''"),
+    ("companies", "chosen_at", "TIMESTAMP WITH TIME ZONE"),
+    ("companies", "live_at", "TIMESTAMP WITH TIME ZONE"),
+    ("companies", "site_seen_at", "TIMESTAMP WITH TIME ZONE"),
+    ("companies", "theme", "JSON"),
+    ("companies", "billing", "JSON"),
 ]
 
 

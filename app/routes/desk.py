@@ -956,16 +956,32 @@ def seen(body: SeenIn, request: Request, me: Me = Depends(member), db: Session =
 
 @router.get("/plan")
 def get_plan(me: Me = Depends(member), db: Session = Depends(db_session)) -> dict:
-    """The plans. A demo is shown no prices and no pay links: the business asks, and the team sends the price."""
-    links, demo_ws = settings().pay_links, bool(me.company.is_demo)
-    state = plans.state(db, me.company)
-    if demo_ws:
-        state = {k: v for k, v in state.items() if k != "price"}
-    return {"plan": state,
-            "whatsapp": settings().contact_whatsapp,
-            "plans": [{"key": k, **{x: plans.PLANS[k][x] for x in ("label", "call_minutes", "ai_replies", "users")}, "features": plans.FEATURES[k],
-                       "price": None if demo_ws else plans.PLANS[k]["price"], "pay_link": "" if demo_ws else links.get(k, "")}
-                      for k in plans.PAID], "currency": "AED", "contact_email": settings().contact_email}
+    """The plans with their set-up and monthly price. A demo picks one with "Choose this plan"; the team then starts it."""
+    from .. import clients
+
+    links, c = settings().pay_links, me.company
+    return {"plan": plans.state(db, c), "is_demo": bool(c.is_demo), "chosen": c.chosen_plan or "",
+            "whatsapp": settings().contact_whatsapp, "bill": clients.bill_note(c),
+            "plans": [{"key": k, **{x: plans.PLANS[k][x] for x in ("label", "call_minutes", "ai_replies", "users", "price", "setup")},
+                       "features": plans.FEATURES[k], "pay_link": "" if c.is_demo else links.get(k, "")}
+                      for k in plans.PAID], "currency": plans.CURRENCY, "contact_email": settings().contact_email}
+
+
+class ChooseIn(BaseModel):
+    plan: str = Field(max_length=20)
+
+
+@router.post("/plan/choose")
+def choose_plan(body: ChooseIn, request: Request, me: Me = Depends(owner), db: Session = Depends(db_session)) -> dict:
+    """The business picked its package in the demo: our team is told and starts it once it is paid."""
+    from .. import clients
+
+    if body.plan not in plans.PAID:
+        raise HTTPException(status_code=422, detail="Pick a plan.")
+    c = db.get(Company, me.company.id)
+    clients.choose(db, c, body.plan)
+    trail.note(db, c, "plan", f"Chose the {plans.PLANS[body.plan]['label']} plan", request)
+    return {"ok": True, "pay_link": settings().pay_links.get(body.plan, ""), "whatsapp": settings().contact_whatsapp}
 
 
 # ------------------------------------------------------------------ campaigns

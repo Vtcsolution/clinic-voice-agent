@@ -340,3 +340,59 @@ dialog[open]::backdrop { animation: fade .2s ease; }
 }
 .funnel.tight .st { grid-template-columns: minmax(84px, 42%) 1fr 30px; }
 .funnel.tight .track { height: 14px; }
+
+/* ---------------------------------------------------------- connect */
+.connect-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.panel.conn { display: grid; gap: 6px; color: var(--ink); text-decoration: none; margin: 0; }
+.panel.conn:hover { border-color: var(--brand); text-decoration: none; }
+.panel.conn.on { border-color: var(--ok); }
+.conn-top { display: flex; justify-content: space-between; align-items: center; }
+.conn-ic { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; background: var(--brand-tint); color: var(--brand); }
+.steps { margin: 6px 0 10px; padding-left: 20px; display: grid; gap: 4px; color: var(--soft); font-size: 14px; }
+.tabs a { font-size: 13px; font-weight: 600; border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 5px 13px; color: var(--soft); text-decoration: none; }
+.tabs a.on { background: var(--ink); border-color: var(--ink); color: #fff; }
+
+/* ---------------------------------------------------------- appearance */
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; width: fit-content; }
+.seg button { font: inherit; font-size: 13px; font-weight: 600; border: 0; background: var(--card); color: var(--soft); padding: 7px 14px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button.on { background: var(--brand); color: #fff; }
+.swatches { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.swatches .sw { width: 26px; height: 26px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px var(--line); cursor: pointer; padding: 0; }
+.swatches input[type="color"] { width: 40px; height: 30px; padding: 2px; }
+.menu-rows { display: grid; gap: 8px; }
+.menu-row { display: grid; grid-template-columns: 22px 1fr 150px 110px; gap: 8px; align-items: center; }
+@media (max-width: 700px) { .menu-row { grid-template-columns: 22px 1fr; } }
+
+/* ---------------------------------------------------------- the parent panel */
+.meter { display: grid; gap: 3px; min-width: 120px; }
+.meter .track { height: 7px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.meter .fill { height: 100%; background: var(--brand); border-radius: 999px; }
+.meter .fill.full { background: var(--hot); }
+.stat.warn b { color: var(--follow); }
+.stat.bad b { color: var(--hot); }
+.bad-text { color: var(--hot); }
+.demo-band.late-band { background: var(--hot-tint); border-color: #f3c3b6; color: var(--hot); }
+.demo-band.news-band { background: var(--brand-tint); border-color: transparent; color: var(--ink); }
+.brandbox .logo img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+
+/* ---------------------------------------------------------- each business's own look (Appearance) */
+body.th-side-light .side { background: #fff; color: var(--soft); border-right: 1px solid var(--line); }
+body.th-side-light .side nav a { color: var(--soft); }
+body.th-side-light .side nav a:hover { background: var(--bg); }
+body.th-side-light .side nav a.on { background: var(--brand-tint); color: var(--brand); }
+body.th-side-light .brandbox b { color: var(--ink); }
+body.th-side-light .brandbox small, body.th-side-light .side .group, body.th-side-light .side .foot a, body.th-side-light .side .foot button { color: var(--muted); }
+body.th-side-brand .side { background: var(--brand-dark); }
+body.th-side-brand .brandbox .logo { background: rgba(255,255,255,.18); }
+body.th-side-brand .side nav a, body.th-side-brand .side .foot a, body.th-side-brand .side .foot button { color: rgba(255,255,255,.85); }
+body.th-side-brand .brandbox small, body.th-side-brand .side .group { color: rgba(255,255,255,.65); }
+body.th-icons-bold svg.i { stroke-width: 2.6; }
+body.th-icons-none .side nav svg.i { display: none; }
+body.th-compact { font-size: 14px; }
+body.th-compact .panel, body.th-compact .stat { padding: 10px 12px; }
+body.th-compact .side nav a { padding: 5px 10px; }
+body.th-square { --radius: 3px; }
+body.th-square .btn, body.th-square input, body.th-square select, body.th-square textarea, body.th-square .side nav a, body.th-square .pill { border-radius: 3px; }
+body.th-font-system { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+body.th-font-serif { font-family: Georgia, "Times New Roman", serif; }

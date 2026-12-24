@@ -179,9 +179,9 @@ def test_the_website_learns_what_a_business_does_in_its_demo_and_a_demo_shows_no
     assert local.get(f"/api/partner/activity?after={out['last']}").json()["events"] == []
     assert TestClient(app, base_url="https://testserver").get("/api/partner/activity").status_code == 503
 
-    # a demo's Plan page: the plans, with no price and no pay link
+    # a demo's Plan page: the plans with their prices to choose from; the pay link comes after "Choose this plan"
     plan = them.get("/api/plan").json()
-    assert "price" not in plan["plan"] and [x["price"] for x in plan["plans"]] == [None, None, None] and all(x["pay_link"] == "" for x in plan["plans"])
+    assert [(x["setup"], x["price"]) for x in plan["plans"]] == [(299, 79), (499, 139), (799, 199)] and all(x["pay_link"] == "" for x in plan["plans"])
     js = admin.get("/static/app.js").text
     assert plan["whatsapp"] == "923011060841" and len(plan["plans"][2]["features"]) > len(plan["plans"][0]["features"])
     assert any("find new companies" in f for f in plan["plans"][2]["features"]) and any("Auto call" in f for f in plan["plans"][1]["features"])
@@ -313,8 +313,8 @@ def test_the_website_starts_a_pilot_then_a_paid_plan_and_reads_the_real_numbers(
     # the website saves the pay links of the plans from its own admin
     assert site.put("/api/partner/connections/pay", json={"values": {"PAY_LINK_PRO": "https://pay.example/pro"}}, headers=KEY).status_code == 200
     p = site.get("/api/partner/plans", headers=KEY).json()
-    assert [x["key"] for x in p["plans"]] == ["starter", "growth", "pro"] and p["currency"] == "AED"
-    assert p["plans"][1]["pay_link"] == "https://pay.example/growth" and p["plans"][0]["price"] == 499
+    assert [x["key"] for x in p["plans"]] == ["starter", "growth", "pro"] and p["currency"] == "USD"
+    assert p["plans"][1]["pay_link"] == "https://pay.example/growth" and p["plans"][0]["price"] == 79 and p["plans"][0]["setup"] == 299
     assert p["plans"][2]["pay_link"] == "https://pay.example/pro"
 
     made = site.post("/api/partner/demo", json=ASK, headers=KEY).json()

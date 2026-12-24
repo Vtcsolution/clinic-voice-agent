@@ -24,6 +24,7 @@ const ICONS = {
   mic: '<path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
   note: '<path d="M4 4h16v12l-4 4H4Z"/><path d="M16 20v-4h4"/>',
   star: '<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9Z"/>',
+  brush: '<path d="M18.4 2.6a2 2 0 0 1 2.9 2.9L11 15.8 8.2 13Z"/><path d="M7 14.5c-2 0-3.5 1.6-3.5 3.6 0 1.3-.8 2.2-1.5 2.4 1 .9 2.5 1.5 4 1.5 2.6 0 4.5-1.9 4.5-4.4Z"/>',
 };
 const icon = (name) => {
   const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -192,7 +193,14 @@ function navItems() {
       ["items", w.items, "tag"], ["reminders", "Reminders", "bell"],
       ["group", "Grow"], ["results", "Results", "chart"], ["sources", "Ads and sources", "target"], ["campaigns", "Campaigns", "send"],
       ["automation", "Automations", "bolt"],
-      ["group", "Account"], ["team", "Team", "team"], ["settings", "Settings", "gear"], ["plan", "Plan", "card"]);
+      ["group", "Account"], ["connect", "Connect", "plug"], ["team", "Team", "team"], ["settings", "Settings", "gear"], ["appearance", "Appearance", "brush"], ["plan", "Plan", "card"]);
+    // the business's own menu: names, icons, order, what shows
+    const menu = S.me.theme?.menu || {};
+    for (const it of items) {
+      const m = menu[it[0]];
+      if (m && it[0] !== "group") { if (m.label) it[1] = m.label; if (m.icon) it[2] = m.icon; }
+    }
+    for (let i = items.length - 1; i >= 0; i--) if (menu[items[i][0]]?.hidden) items.splice(i, 1);
   }
   // a demo can show only the parts the prospect asked for
   const off = new Set(S.me.company?.hidden_pages || []);
@@ -200,13 +208,15 @@ function navItems() {
     if (off.has(items[i][0])) items.splice(i, 1);
     else if (items[i][0] === "group" && (i === items.length - 1 || items[i + 1][0] === "group")) items.splice(i, 1);
   }
-  if (S.me.user.role === "super") items.push(["group", "Platform"], ["records", "Dashboard", "chart"], ["start", "Start here", "star"], ["admin", "Companies", "building"], ["find", "Find businesses", "target"], ["platform", "Connections", "plug"]);
+  if (S.me.user.role === "super") items.push(["group", "Platform"], ["records", "Dashboard", "chart"], ["start", "Start here", "star"], ["clients", "Clients", "card"], ["updates", "Updates to clients", "send"], ["admin", "Companies", "building"], ["find", "Find businesses", "target"], ["platform", "Connections", "plug"]);
   return items;
 }
 
 function drawShell() {
   const c = S.me.company;
-  $("logo").replaceChildren(icon(c ? "mic" : "building"));
+  applyTheme();
+  const logo = S.me.theme?.logo;
+  $("logo").replaceChildren(logo ? h("img", { src: logo, alt: "", referrerpolicy: "no-referrer" }) : icon(c ? "mic" : "building"));
   $("company").textContent = c ? c.name : S.me.brand;
   $("niche").textContent = c ? c.niche_label : "Platform admin";
   $("public-page").hidden = !c;
@@ -250,6 +260,20 @@ function drawShell() {
         ": every call and chat lands here."), h("span", { class: "row-btns" }, h("a", { class: "btn small", href: `/c/${c.slug}`, target: "_blank" }, "Try the AI agents"),
         h("a", { class: "btn small see-plans", href: "#plan" }, icon("star"), "See plans"))));
   }
+  if (c && S.me.needs_connect && S.shown !== "connect") {
+    bands.push(h("div", { class: "demo-band" }, "One last step: connect your website, WhatsApp or Facebook, so your leads come in here by themselves.",
+      h("a", { class: "btn small primary", href: "#connect" }, icon("plug"), "Connect now")));
+  }
+  if (c && S.me.bill) {
+    const b = S.me.bill;
+    bands.push(h("div", { class: `demo-band ${b.late ? "late-band" : ""}` }, b.text,
+      b.pay_link ? h("a", { class: "btn small primary", href: b.pay_link, target: "_blank", rel: "noopener" }, "Pay now")
+        : h("a", { class: "btn small", href: waLink(S.me.whatsapp || "", `Hello, I want to renew the plan for ${c.name}.`), target: "_blank", rel: "noopener" }, "Renew on WhatsApp")));
+  }
+  for (const u of (c && S.me.updates) || []) {
+    bands.push(h("div", { class: "demo-band news-band" }, h("span", {}, h("b", {}, `New: ${u.title}. `), u.body, u.link ? h("a", { href: u.link, target: "_blank", rel: "noopener" }, " Learn more") : null),
+      btn("Got it", (e) => { e.currentTarget.closest(".news-band").remove(); api(`/api/updates/${u.id}/seen`, "POST").catch(() => {}); S.me.updates = S.me.updates.filter((x) => x.id !== u.id); }, "small")));
+  }
   $("bands").replaceChildren(...bands);
 }
 
@@ -275,9 +299,10 @@ async function render() {
   clearInterval(S.poll);
   const [key, arg] = (location.hash.slice(1) || "").split("?")[0].split("/");
   let page = PAGES[key] ? key : (S.me.company ? "overview" : "start");
-  if (!S.me.company && !["admin", "platform", "find", "start", "records"].includes(page)) page = "start";
+  if (!S.me.company && !["admin", "platform", "find", "start", "records", "clients", "updates"].includes(page)) page = "start";
   if (S.me.company?.hidden_pages?.includes(page)) page = "overview";
-  if (["find", "start", "records"].includes(page) && S.me.user.role !== "super") page = "overview";
+  if (["find", "start", "records", "clients", "updates"].includes(page) && S.me.user.role !== "super") page = "overview";
+  if (S.me.theme?.menu?.[page]?.hidden) page = "overview";
   if (page === "welcome") page = "overview";
   document.querySelectorAll("#nav a").forEach((a) => a.classList.toggle("on", a.dataset.page === (page === "contact" ? "contacts" : page)));
   const here = document.querySelector("#nav a.on")?.closest(".fold");
@@ -1461,11 +1486,24 @@ PAGES.plan = async (v) => {
     const list = h("div", { class: "wants" }, ...(x.features || []).map((f) => priced ? h("span", { class: "want" }, icon("check"), h("span", {}, f))
       : h("label", { class: "want" }, h("input", { type: "checkbox", value: f, checked: true }), h("span", {}, f))));
     const el = h("div", { class: `panel plan ${x.key === p.key ? "on" : ""}` },
-      h("h2", {}, x.label, x.key === p.key ? pill("Your plan", "ok") : null),
-      priced ? h("div", { class: "price" }, h("b", {}, `${d.currency} ${x.price}`), h("span", { class: "muted" }, " a month")) : null,
+      h("h2", {}, x.label, x.key === p.key ? pill("Your plan", "ok") : d.chosen === x.key ? pill("You chose this", "follow_up") : null),
+      priced ? h("div", { class: "price" }, h("b", {}, `$${x.price}`), h("span", { class: "muted" }, " a month"),
+        x.setup ? h("div", { class: "muted small" }, `+ $${x.setup} once to set up`) : null) : null,
       h("div", { class: "soft small", style: "margin:8px 0" }, `${x.call_minutes} AI call minutes, ${x.ai_replies.toLocaleString()} AI chat replies, ${x.users} people, every month`),
       priced ? null : h("div", { class: "muted small" }, "Untick what you do not need. Your message tells us what you want."), list);
-    el.append(x.pay_link ? h("a", { class: "btn primary", href: x.pay_link, target: "_blank", rel: "noopener" }, "Pay for this plan") : ask(x, el));
+    if (d.is_demo && S.me.user.role !== "staff") {
+      el.append(btn(d.chosen === x.key ? "Chosen: we will contact you" : "Choose this plan", () => act(async () => {
+        const o = await api("/api/plan/choose", "POST", { plan: x.key });
+        dialog(`Thank you: ${x.label} plan`, [
+          h("p", {}, "Our team is told and contacts you shortly. When the plan starts, this demo becomes your own workspace: the sample data goes and everything you set up stays."),
+          h("p", { class: "soft small" }, "Then you connect your website, WhatsApp or Facebook in two minutes on the Connect page, and your leads come in by themselves."),
+          o.pay_link ? h("a", { class: "btn primary", href: o.pay_link, target: "_blank", rel: "noopener" }, "Pay now and start today") : null,
+          o.whatsapp ? h("a", { class: "btn", href: waLink(o.whatsapp, `Hello, this is ${name}. I chose the ${x.label} plan.`), target: "_blank", rel: "noopener" }, icon("chat"), "Message us on WhatsApp") : null,
+        ], null);
+      }), d.chosen === x.key ? "" : "primary"), ask(x, el));
+    } else {
+      el.append(x.pay_link ? h("a", { class: "btn primary", href: x.pay_link, target: "_blank", rel: "noopener" }, "Pay for this plan") : ask(x, el));
+    }
     return el;
   };
   v.body = [
@@ -1475,7 +1513,7 @@ PAGES.plan = async (v) => {
       bar("AI chat replies", p.used.ai_replies, p.limits.ai_replies), bar("People", p.used.users, p.limits.users))),
     p.calls_ok && p.chats_ok ? null : h("div", { class: "demo-band" }, "A limit is reached. The AI agents pause for the part that is used up; your team can still answer by hand. Upgrade to continue."),
     h("div", { class: "plans" }, ...d.plans.map(card)),
-    h("p", { class: "muted small" }, demo ? "Pick a plan, press WhatsApp or email, and our team contacts you back." : "After you pay, the plan is switched on by our team, usually the same day.")].filter(Boolean);
+    h("p", { class: "muted small" }, demo ? "Press Choose this plan, or ask on WhatsApp or by email. Our team contacts you back and starts it." : "After you pay, the plan is switched on by our team, usually the same day.")].filter(Boolean);
 };
 
 // ---------------------------------------------------------------- find businesses (platform admin)
@@ -1643,6 +1681,205 @@ $("bell").addEventListener("click", (e) => {
 });
 document.addEventListener("click", (e) => { if (!e.target.closest("#bellbox")) $("notices").hidden = true; });
 setInterval(checkBell, 15000);
+
+// ---------------------------------------------------------------- connect: where the leads come from
+
+const SOURCE_ICON = { website: "home", whatsapp: "chat", facebook: "people", calls: "phone", email: "send", other: "plug" };
+
+PAGES.connect = async (v, tab = "") => {
+  const d = await api("/api/connect");
+  const owner = S.me.user.role !== "staff";
+  const on = d.sources.filter((s) => s.connected).length;
+  v.title = "Connect";
+  v.sub = on ? `${on} of ${d.sources.length} connected. Every lead from these lands in your CRM and is answered at once.`
+    : "Connect where your leads come from. One code for your website, two fields for WhatsApp. No technical skills needed.";
+  const status = (s) => s.last_lead ? pill(`Last lead ${ago(s.last_lead)}`, "ok") : s.connected ? pill("Connected", "ok") : pill("Not connected");
+  const cards = h("div", { class: "connect-grid" }, ...d.sources.map((s) => h("a", { class: `panel conn ${s.connected ? "on" : ""}`, href: `#connect/${s.key}` },
+    h("div", { class: "conn-top" }, h("span", { class: "conn-ic" }, icon(SOURCE_ICON[s.key] || "plug")), status(s)),
+    h("b", {}, s.name), h("div", { class: "muted small" }, s.what),
+    s.leads_30d ? h("div", { class: "small soft" }, `${s.leads_30d} leads in 30 days`) : null)));
+  const code = (text) => h("div", {}, h("div", { class: "code" }, text), h("div", { class: "row-btns", style: "margin-top:8px" }, btn("Copy code", () => copy(text, "Code copied."), "small")));
+  const pick = tab || "website";
+  const body = { website: () => {
+    const plat = h("div", { class: "stack" });
+    const show = (p) => {
+      plat.replaceChildren(h("h3", {}, p.name), h("ol", { class: "steps" }, ...p.steps.map((s) => h("li", {}, s))),
+        p.key === "wordpress" ? h("a", { class: "btn primary", href: "/api/connect/wordpress.zip" }, icon("plug"), "Download the WordPress plugin") : code(d.snippet));
+    };
+    const tabs = h("div", { class: "tabs" }, ...d.platforms.map((p, i) => h("button", { type: "button", class: i === 0 ? "on" : "", onclick: (e) => {
+      tabs.querySelectorAll("button").forEach((b) => b.classList.remove("on")); e.currentTarget.classList.add("on"); show(p);
+    } }, p.name)));
+    show(d.platforms[0]);
+    return panel("Your website: chat and every contact form", [
+      h("p", { class: "soft small", style: "margin:0 0 10px" }, "One line of code. It adds the AI chat, and every contact form on your website (WordPress, Shopify, Wix, any builder) sends its leads here by itself. Pick your website:"),
+      tabs, plat,
+      h("div", { class: "row-btns", style: "margin-top:14px" },
+        owner ? btn("Check my website", (e) => act(async () => { e.target.disabled = true; const o = await api("/api/connect/check", "POST"); flash(o.why, !o.found); }), "primary") : null,
+        btn("Send the steps to my web developer", () => copy(d.developer_note, "Message copied. Paste it to your developer.")),
+        d.site_seen_at ? pill(`Seen on your website ${ago(d.site_seen_at)}`, "ok") : null),
+    ]);
+  }, whatsapp: () => {
+    const f = h("form", { class: "stack" },
+      h("ol", { class: "steps" }, h("li", {}, "Open business.facebook.com, WhatsApp Manager, API setup."), h("li", {}, "Copy the Phone number ID and make a permanent access token."),
+        h("li", {}, "Paste both here and press Connect. Messages to your number are answered by the AI from then on.")),
+      h("div", { class: "grid2" }, field("Phone number ID", input("phone_number_id", "")), field("Access token", input("token", "", { type: "password" }))),
+      owner ? h("div", { class: "row-btns" }, h("button", { type: "submit", class: "btn primary" }, "Connect WhatsApp")) : null);
+    f.onsubmit = async (e) => { e.preventDefault(); await act(() => api("/api/settings/whatsapp", "PUT", { ...Object.fromEntries(new FormData(f).entries()), template: "", language: "en" }), "WhatsApp connected."); };
+    return panel("WhatsApp Business", [f, h("p", { class: "muted small" }, "Stuck? Our team can do it with you on a short call.")]);
+  }, facebook: () => {
+    const f = h("form", { class: "stack" },
+      h("ol", { class: "steps" }, h("li", {}, "In Meta Business Suite open Settings, Business assets, and copy your Facebook page ID (and Instagram account ID)."),
+        h("li", {}, "Make a page access token (Meta for Developers, Graph API Explorer) with leads and messages permissions."), h("li", {}, "Paste them here and press Connect.")),
+      h("div", { class: "grid2" }, field("Facebook page ID", input("page_id", "")), field("Instagram account ID", input("ig_id", ""))),
+      field("Page access token", input("token", "", { type: "password" })),
+      owner ? h("div", { class: "row-btns" }, h("button", { type: "submit", class: "btn primary" }, "Connect Facebook and Instagram")) : null);
+    f.onsubmit = async (e) => { e.preventDefault(); await act(() => api("/api/settings/meta", "PUT", Object.fromEntries(new FormData(f).entries())), "Facebook connected."); };
+    return panel("Facebook and Instagram", [f]);
+  }, calls: () => panel("Phone calls", [
+    h("p", { class: "soft small" }, "Your AI agent can answer calls on a phone number and call new leads back. Our team connects the number for you: send us a message and it is done the same day."),
+    h("a", { class: "btn primary", href: waLink(S.me.whatsapp || "", `Hello, please connect a phone number for ${S.me.company.name}.`), target: "_blank", rel: "noopener" }, icon("chat"), "Ask our team"),
+  ]), email: () => panel("Lead emails", [
+    h("p", { class: "soft small" }, "If portals or marketplaces send you leads by email, add that mailbox in Settings (Leads from portals by email). Each one becomes a lead and is answered at once."),
+    h("a", { class: "btn", href: "#settings" }, "Open Settings"),
+  ]), other: () => panel("Any other tool", [
+    h("p", { class: "soft small", style: "margin:0 0 8px" }, "Zapier, Make, a booking system or your developer can send leads to this address. POST JSON with name, phone, email and message."),
+    code(d.lead_address),
+    h("p", { class: "muted small" }, "In Zapier: add the step Webhooks by Zapier, POST, paste this address, and map name, phone, email and message."),
+  ]) }[pick] || (() => null);
+  v.body = [cards, body()];
+};
+
+// ---------------------------------------------------------------- appearance: each business makes the dashboard its own
+
+const SWATCHES = ["#0e6f63", "#1d4ed8", "#7c3aed", "#db2777", "#dc2626", "#ea580c", "#ca8a04", "#16a34a", "#0f172a", "#475569"];
+
+PAGES.appearance = async (v) => {
+  const d = await api("/api/appearance");
+  const t = { ...(d.theme || {}) };
+  t.menu = { ...(t.menu || {}) };
+  v.title = "Appearance";
+  v.sub = "Your colours, sidebar, icons and menu names. Changes show at once; press Save to keep them.";
+  const preview = () => { S.me.theme = cleanCopy(t); drawShell(); };
+  const cleanCopy = (x) => JSON.parse(JSON.stringify(x));
+  const choice = (label, key, options) => field(label, h("div", { class: "seg" }, ...options.map(([val, text]) => h("button", { type: "button", class: (t[key] || options[0][0]) === val ? "on" : "", onclick: (e) => {
+    t[key] = val; e.currentTarget.parentElement.querySelectorAll("button").forEach((b) => b.classList.remove("on")); e.currentTarget.classList.add("on"); preview();
+  } }, text))));
+  const colour = (label, key, fallback) => {
+    const box = h("input", { type: "color", value: t[key] || fallback, oninput: (e) => { t[key] = e.target.value; preview(); } });
+    return field(label, h("div", { class: "swatches" }, ...SWATCHES.map((c) => h("button", { type: "button", class: "sw", style: `background:${c}`, title: c, onclick: () => { t[key] = c; box.value = c; preview(); } })), box));
+  };
+  const items = navItems().filter(([k]) => k !== "group" && d.pages.includes(k));
+  const menuRows = items.map(([key, label, ic]) => {
+    const m = t.menu[key] || {};
+    const set = (k, val) => { t.menu[key] = { ...(t.menu[key] || {}), [k]: val }; if (!val) delete t.menu[key][k]; preview(); };
+    const iconPick = h("select", { onchange: (e) => set("icon", e.target.value) }, h("option", { value: "" }, "Default icon"), ...d.icons.map((n) => h("option", { value: n, selected: m.icon === n }, n)));
+    return h("div", { class: "menu-row" }, icon(m.icon || ic),
+      h("input", { value: m.label || "", placeholder: label, maxlength: 30, oninput: (e) => set("label", e.target.value.trim()) }), iconPick,
+      ["settings", "appearance", "plan"].includes(key) ? h("span", { class: "muted small" }, "Always shown")
+        : h("label", { class: "check" }, h("input", { type: "checkbox", checked: !m.hidden, onchange: (e) => set("hidden", !e.target.checked) }), "Show"));
+  });
+  v.actions = [btn("Back to default", () => { for (const k of Object.keys(t)) delete t[k]; t.menu = {}; preview(); render(); }),
+    btn("Save", () => act(async () => { const o = await api("/api/appearance", "PUT", t); S.me.theme = o.theme; drawShell(); }, "Appearance saved."), "primary")];
+  v.body = [h("div", { class: "cols" },
+    h("div", { class: "stack" },
+      panel("Colours", [colour("Main colour (buttons, links, chat bubble)", "brand", "#0e6f63"),
+        choice("Sidebar", "sidebar", [["dark", "Dark"], ["light", "Light"], ["brand", "Main colour"]])]),
+      panel("Style", [choice("Icons", "icons", [["line", "Thin"], ["bold", "Bold"], ["none", "No icons"]]),
+        choice("Spacing", "density", [["comfortable", "Comfortable"], ["compact", "Compact"]]),
+        choice("Corners", "corners", [["rounded", "Rounded"], ["square", "Square"]]),
+        choice("Font", "font", [["Inter", "Modern"], ["System", "System"], ["Serif", "Classic"]])]),
+      panel("Logo", [field("Logo address (https://...)", input("logo", t.logo || "", { placeholder: "https://yourbusiness.com/logo.png", oninput: (e) => { t.logo = e.target.value.trim(); preview(); } }),
+        "A square picture looks best. Empty = the icon.")])),
+    panel("Menu: names, icons, what shows", [h("div", { class: "menu-rows" }, ...menuRows)]))];
+};
+
+// colours, sidebar and icons from the business's own appearance
+function applyTheme() {
+  const t = S.me?.theme || {};
+  const root = document.documentElement.style;
+  const brand = /^#[0-9a-f]{6}$/i.test(t.brand || "") ? t.brand : "";
+  const mix = (hex, to, k) => {
+    const n = parseInt(hex.slice(1), 16), c = [n >> 16, (n >> 8) & 255, n & 255];
+    return `rgb(${c.map((x) => Math.round(x + (to - x) * k)).join(",")})`;
+  };
+  if (brand) { root.setProperty("--brand", brand); root.setProperty("--brand-dark", mix(brand, 0, 0.25)); root.setProperty("--brand-tint", mix(brand, 255, 0.88)); }
+  else ["--brand", "--brand-dark", "--brand-tint"].forEach((k) => root.removeProperty(k));
+  const b = document.body.classList;
+  for (const c of [...b]) if (c.startsWith("th-")) b.remove(c);
+  b.add(`th-side-${t.sidebar || "dark"}`, `th-icons-${t.icons || "line"}`, `th-${t.density || "comfortable"}`, `th-${t.corners || "rounded"}`, `th-font-${(t.font || "Inter").toLowerCase()}`);
+}
+
+// ---------------------------------------------------------------- the parent panel: every client at a glance
+
+const STATUS = { active: ["Active", "ok"], due_soon: ["Due soon", "follow_up"], overdue: ["Overdue", "hot"], ended: ["Ended", "hot"], trial: ["Trial", ""], demo: ["Demo", ""], off: ["Off", ""] };
+
+PAGES.clients = async (v, show = "live") => {
+  const d = await api("/admin/clients");
+  const t = d.totals;
+  v.title = "Clients";
+  v.sub = "Every client's package, use and days left. Their customers and messages stay private.";
+  v.actions = [btn("Send an update to clients", () => updateDialog(d.plans), "primary")];
+  const list = d.clients.filter((c) => (show === "demos" ? c.is_demo : !c.is_demo));
+  const stat = (n, label, cls = "") => h("div", { class: `stat ${cls}` }, h("b", {}, String(n)), h("span", {}, label));
+  const meter = (used, limit, word) => h("div", { class: "meter" }, h("div", { class: "track" }, h("div", { class: `fill ${used >= limit ? "full" : ""}`, style: `width:${Math.min(100, limit ? (used / limit) * 100 : 0)}%` })),
+    h("span", { class: "small soft" }, `${used.toLocaleString()} / ${limit.toLocaleString()} ${word}`));
+  const startDlg = (c, renew = false) => dialog(renew ? `Renew ${c.name}` : `Start the plan for ${c.name}`, [
+    h("p", { class: "soft small", style: "margin:0" }, renew ? "Adds the days to what is still paid, and emails the owner a thank-you."
+      : "Do this after they paid. Their demo becomes their own workspace, the sample data goes, and the owner gets a welcome email with the Connect steps."),
+    h("div", { class: "grid2" }, field("Plan", select("plan", d.plans.map((p) => [p.key, `${p.label}: $${p.setup} set-up, $${p.price} a month`]), c.chosen_plan || (c.plan in { starter: 1, growth: 1, pro: 1 } ? c.plan : "starter"))),
+      field("Days", input("days", 30, { type: "number", min: 1, max: 400 }))),
+  ], async (val) => {
+    const o = await api(`/admin/clients/${c.id}/${renew ? "renew" : "start"}`, "POST", { plan: val.plan, days: Number(val.days) || 30 });
+    flash(renew ? `Renewed until ${o.paid_until}.` : `Live until ${o.paid_until}. ${o.cleared} sample items removed.`);
+    await render();
+  }, renew ? "Renew" : "Start plan");
+  v.body = [
+    h("div", { class: "stats" }, stat(t.live, "live clients"), stat(`$${t.monthly.toLocaleString()}`, "a month"), stat(t.due_soon, "due in 7 days", t.due_soon ? "warn" : ""),
+      stat(t.overdue, "overdue", t.overdue ? "bad" : ""), stat(t.chose, "demos that chose a plan", t.chose ? "warn" : "")),
+    h("div", { class: "tabs" }, h("a", { class: show !== "demos" ? "on" : "", href: "#clients" }, `Clients (${d.clients.filter((c) => !c.is_demo).length})`),
+      h("a", { class: show === "demos" ? "on" : "", href: "#clients/demos" }, `Demos (${t.demos})`)),
+    h("div", { class: "card tablewrap" }, list.length ? h("table", { class: "t" },
+      h("thead", {}, h("tr", {}, ...["Client", "Package", "Days left", "Call minutes", "AI replies", "Connected", ""].map((x) => h("th", {}, x)))),
+      h("tbody", {}, ...list.map((c) => h("tr", {},
+        h("td", {}, h("b", {}, c.name), " ", pill(...STATUS[c.status]), h("div", { class: "muted small" }, `${c.city}${c.last_active ? `, active ${ago(c.last_active)}` : ""}`)),
+        h("td", {}, c.is_demo ? (c.chosen_plan ? pill(`Chose ${c.chosen_label}`, "follow_up") : h("span", { class: "muted small" }, "Not chosen yet")) : c.plan_label,
+          c.monthly ? h("div", { class: "muted small" }, `$${c.monthly} a month`) : null),
+        h("td", {}, c.days_left == null ? "" : c.days_left < 0 ? h("b", { class: "bad-text" }, `${-c.days_left} days late`) : `${c.days_left} days`,
+          c.paid_until ? h("div", { class: "muted small" }, `until ${c.paid_until}`) : null),
+        h("td", {}, meter(c.call_minutes, c.call_limit, "min")),
+        h("td", {}, meter(c.ai_replies, c.reply_limit, "")),
+        h("td", { class: "small" }, c.connected.length ? c.connected.join(", ") : h("span", { class: "muted" }, "Nothing yet")),
+        h("td", {}, h("div", { class: "row-btns" },
+          c.is_demo ? btn("Start plan", () => startDlg(c), c.chosen_plan ? "small primary" : "small") : btn("Renew", () => startDlg(c, true), "small"),
+          c.owner_email ? h("a", { class: "btn small", href: `mailto:${c.owner_email}` }, "Email") : null)))))) : h("div", { class: "blank" }, show === "demos" ? "No demos." : "No clients yet. Start a plan from the Demos tab.")),
+  ];
+};
+
+function updateDialog(plans) {
+  dialog("Send an update to clients", [
+    h("p", { class: "soft small", style: "margin:0" }, "A new feature or news. It shows in their dashboard; tick email to also send it to the owners. Pick plans to tell only the clients who do not have a feature yet."),
+    field("Title", input("title", "", { required: true, maxlength: 160, placeholder: "New: the AI now calls your missed leads back" })),
+    field("Message", h("textarea", { name: "body", required: true, maxlength: 3000, rows: 5 })),
+    field("Link (optional)", input("link", "", { placeholder: "https://greatodeal.com/..." })),
+    h("div", { class: "f" }, "Who gets it", h("div", { class: "checks" }, ...plans.map((p) => h("label", { class: "check" }, h("input", { type: "checkbox", name: "plan", value: p.key }), p.label)),
+      h("label", { class: "check" }, h("input", { type: "checkbox", name: "to_demos" }), "Demos too")), h("small", {}, "Nothing ticked = every client.")),
+    h("label", { class: "check" }, h("input", { type: "checkbox", name: "email" }), "Also email it to the owners"),
+  ], async (val, form) => {
+    const o = await api("/admin/updates", "POST", { title: val.title, body: val.body, link: val.link || "", to_demos: !!val.to_demos, email: !!val.email,
+      plans: [...form.querySelectorAll('input[name="plan"]:checked')].map((x) => x.value) });
+    flash(`Sent to ${o.companies} clients${o.emailed ? `, ${o.emailed} emailed` : ""}.`);
+    await render();
+  }, "Send");
+}
+
+PAGES.updates = async (v) => {
+  const d = await api("/admin/updates");
+  v.title = "Updates to clients";
+  v.sub = "News and new features you sent. Clients see them in their dashboard.";
+  v.actions = [btn("Send an update", () => updateDialog(d.plans), "primary")];
+  v.body = [panel("Sent", d.updates.map((u) => h("div", { class: "item" }, h("div", { class: "grow" }, h("div", { class: "t" }, u.title), h("div", { class: "m" }, u.body),
+    h("div", { class: "muted small" }, `${when(u.at)}  ${u.plans.length ? u.plans.join(", ") : "every client"}${u.to_demos ? " and demos" : ""}${u.emailed ? `, ${u.emailed} emailed` : ""}`)))))];
+};
 
 // ---------------------------------------------------------------- start
 
