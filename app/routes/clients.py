@@ -6,7 +6,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import clients, plans
+from .. import clients, llm, plans
+from ..security import encrypt
 from ..deps import Me, db_session, member, no_cross_site, owner, platform_admin
 from ..models import Announcement, Company
 
@@ -55,6 +56,73 @@ def put_appearance(body: dict, me: Me = Depends(owner), db: Session = Depends(db
     c = db.get(Company, me.company.id)
     c.theme = clients.clean_theme(body or {})
     return {"ok": True, "theme": c.theme}
+
+
+# ------------------------------------------------------------------ their own AI key and model
+
+def _ai_view(c: Company) -> dict:
+    ai = c.ai or {}
+    mine = llm.own(c)
+    return {"on": bool(mine), "provider": ai.get("provider", ""), "tier": ai.get("tier", "cheap"), "model": ai.get("model", ""),
+            "using": mine["model"] if mine else "", "has_key": bool(c.ai_key), "last_test": ai.get("last_test"),
+            "providers": [{"key": k, "name": p["name"], "cheap": p["cheap"], "best": p["best"], "where": p["where"]} for k, p in llm.PROVIDERS.items()]}
+
+
+@router.get("/api/ai")
+def get_ai(me: Me = Depends(member)) -> dict:
+    return _ai_view(me.company)
+
+
+class AiIn(BaseModel):
+    provider: str = Field(max_length=20)
+    tier: str = Field(default="cheap", max_length=10)
+    model: str = Field(default="", max_length=120)
+    key: str = Field(default="", max_length=400)      # empty: keep the saved key
+
+
+def _ai_conf(c: Company, body: AiIn) -> tuple[str, str]:
+    if body.provider not in llm.PROVIDERS or body.tier not in llm.TIERS:
+        raise HTTPException(status_code=422, detail="Pick a provider and a model.")
+    key = body.key.strip()
+    if not key:
+        same = (c.ai or {}).get("provider") == body.provider and c.ai_key
+        if not same:
+            raise HTTPException(status_code=422, detail="Paste the API key.")
+        from ..security import decrypt
+
+        key = decrypt(c.ai_key)
+    return key, llm.model_of(body.provider, body.tier, body.model)
+
+
+@router.post("/api/ai/test")
+def test_ai(body: AiIn, me: Me = Depends(owner), db: Session = Depends(db_session)) -> dict:
+    """Ask the model one tiny question with this key. Nothing is saved."""
+    c = db.get(Company, me.company.id)
+    key, model = _ai_conf(c, body)
+    return llm.test(body.provider, key, model)
+
+
+@router.put("/api/ai")
+def save_ai(body: AiIn, me: Me = Depends(owner), db: Session = Depends(db_session)) -> dict:
+    """Saved only after a test answered: a wrong key would leave their customers without answers."""
+    c = db.get(Company, me.company.id)
+    key, model = _ai_conf(c, body)
+    result = llm.test(body.provider, key, model)
+    if not result["ok"]:
+        raise HTTPException(status_code=422, detail=result["why"])
+    from datetime import datetime, timezone
+
+    c.ai_key = encrypt(key)
+    c.ai = {"provider": body.provider, "tier": body.tier, "model": body.model.strip()[:120] if body.tier == "custom" else "", "on": True,
+            "last_test": {"ok": True, "ms": result["ms"], "at": datetime.now(timezone.utc).isoformat()}}
+    return {"ok": True, **_ai_view(c)}
+
+
+@router.delete("/api/ai")
+def remove_ai(me: Me = Depends(owner), db: Session = Depends(db_session)) -> dict:
+    c = db.get(Company, me.company.id)
+    c.ai, c.ai_key = {}, ""
+    return {"ok": True, **_ai_view(c)}
 
 
 # ------------------------------------------------------------------ the platform: the parent panel

@@ -193,7 +193,7 @@ function navItems() {
       ["items", w.items, "tag"], ["reminders", "Reminders", "bell"],
       ["group", "Grow"], ["results", "Results", "chart"], ["sources", "Ads and sources", "target"], ["campaigns", "Campaigns", "send"],
       ["automation", "Automations", "bolt"],
-      ["group", "Account"], ["connect", "Connect", "plug"], ["team", "Team", "team"], ["settings", "Settings", "gear"], ["appearance", "Appearance", "brush"], ["plan", "Plan", "card"]);
+      ["group", "Account"], ["connect", "Connect", "plug"], ["ai", "AI models", "bolt"], ["team", "Team", "team"], ["settings", "Settings", "gear"], ["appearance", "Appearance", "brush"], ["plan", "Plan", "card"]);
     // the business's own menu: names, icons, order, what shows
     const menu = S.me.theme?.menu || {};
     for (const it of items) {
@@ -1848,7 +1848,8 @@ PAGES.clients = async (v, show = "live") => {
           c.paid_until ? h("div", { class: "muted small" }, `until ${c.paid_until}`) : null),
         h("td", {}, meter(c.call_minutes, c.call_limit, "min")),
         h("td", {}, meter(c.ai_replies, c.reply_limit, "")),
-        h("td", { class: "small" }, c.connected.length ? c.connected.join(", ") : h("span", { class: "muted" }, "Nothing yet")),
+        h("td", { class: "small" }, c.connected.length ? c.connected.join(", ") : h("span", { class: "muted" }, "Nothing yet"),
+          c.own_ai ? h("div", { class: "muted" }, `Own AI key: ${c.own_ai}`) : null),
         h("td", {}, h("div", { class: "row-btns" },
           c.is_demo ? btn("Start plan", () => startDlg(c), c.chosen_plan ? "small primary" : "small") : btn("Renew", () => startDlg(c, true), "small"),
           c.owner_email ? h("a", { class: "btn small", href: `mailto:${c.owner_email}` }, "Email") : null)))))) : h("div", { class: "blank" }, show === "demos" ? "No demos." : "No clients yet. Start a plan from the Demos tab.")),
@@ -1879,6 +1880,71 @@ PAGES.updates = async (v) => {
   v.actions = [btn("Send an update", () => updateDialog(d.plans), "primary")];
   v.body = [panel("Sent", d.updates.map((u) => h("div", { class: "item" }, h("div", { class: "grow" }, h("div", { class: "t" }, u.title), h("div", { class: "m" }, u.body),
     h("div", { class: "muted small" }, `${when(u.at)}  ${u.plans.length ? u.plans.join(", ") : "every client"}${u.to_demos ? " and demos" : ""}${u.emailed ? `, ${u.emailed} emailed` : ""}`)))))];
+};
+
+// ---------------------------------------------------------------- their own AI key: lowest cost or best quality
+
+PAGES.ai = async (v) => {
+  const d = await api("/api/ai");
+  const owner = S.me.user.role !== "staff";
+  v.title = "AI models";
+  v.sub = d.on ? `Your own AI key answers your chats, WhatsApp and messages (${d.using}). No reply limit from your plan.`
+    : "Included in your plan: our AI answers, within your plan's monthly replies. Or add your own key: your account pays the AI directly, and the reply limit goes away.";
+  const st = { provider: d.provider || "openai", tier: d.tier || "cheap" };
+  const prov = () => d.providers.find((p) => p.key === st.provider);
+  const modelBox = input("model", d.model, { placeholder: "Model name, e.g. gpt-4.1-mini" });
+  const keyBox = input("key", "", { type: "password", autocomplete: "off", placeholder: d.has_key && d.provider === st.provider ? "Saved. Leave empty to keep it." : "Paste your API key" });
+  const where = h("small", {}, "");
+  const tierBox = h("div", { class: "tier-cards" });
+  const result = h("div", { class: "small" });
+  const drawTiers = () => {
+    const p = prov();
+    where.textContent = `${tr("Get a key at")} ${p.where}.`;
+    keyBox.placeholder = d.has_key && d.provider === st.provider ? tr("Saved. Leave empty to keep it.") : tr("Paste your API key");
+    const card = (key, title, model, note) => h("button", { type: "button", class: `tier ${st.tier === key ? "on" : ""}`, onclick: () => { st.tier = key; drawTiers(); } },
+      h("b", {}, title), h("span", { class: "muted small" }, model), h("span", { class: "small soft" }, note));
+    tierBox.replaceChildren(card("cheap", "Lowest cost", p.cheap, "Fast and cheap. Right for most chats and bookings."),
+      card("best", "Best quality", p.best, "The smartest answers, for hard questions. Costs more per reply."),
+      card("custom", "Choose a model", "any model name", "Type the exact model name your provider gives."));
+    modelBox.closest(".f").hidden = st.tier !== "custom";
+  };
+  const body = () => ({ provider: st.provider, tier: st.tier, model: modelBox.value.trim(), key: keyBox.value.trim() });
+  const show = (o) => {
+    result.replaceChildren(o.ok ? pill(`Works: answered in ${(o.ms / 1000).toFixed(1)} s with ${o.model}`, "ok") : h("span", { class: "bad-text" }, o.why || "It did not answer."));
+  };
+  const provSelect = select("provider", d.providers.map((p) => [p.key, p.name]), st.provider);
+  provSelect.onchange = (e) => { st.provider = e.target.value; drawTiers(); };
+  const form = h("div", { class: "stack" },
+    field("AI provider", provSelect),
+    h("div", { class: "f" }, "Model", tierBox),
+    field("Model name", modelBox),
+    field("API key", keyBox, where),
+    owner ? h("div", { class: "row-btns" },
+      btn("Test the key", async (e) => {
+        e.target.disabled = true; result.replaceChildren(h("span", { class: "muted" }, "Testing..."));
+        try { show(await api("/api/ai/test", "POST", body())); } catch (err) { show({ ok: false, why: err.message }); } finally { e.target.disabled = false; }
+      }),
+      btn("Test and use it", async (e) => {
+        e.target.disabled = true;
+        try { const o = await api("/api/ai", "PUT", body()); flash("Saved. Your own AI answers from the next message."); show({ ok: true, ms: o.last_test?.ms || 0, model: o.using }); await render(); }
+        catch (err) { show({ ok: false, why: err.message }); } finally { e.target.disabled = false; }
+      }, "primary"),
+      d.has_key ? btn("Stop using my key", () => confirm(tr("Go back to the AI included in your plan?")) && act(() => api("/api/ai", "DELETE"), "Back to the included AI."), "danger") : null) : null,
+    result);
+  drawTiers();
+  v.body = [h("div", { class: "cols" },
+    panel(d.on ? "Your own AI key" : "Add your own AI key", form),
+    h("div", { class: "stack" },
+      panel("Now in use", [h("div", { class: "item" }, pill(d.on ? "Your key" : "Included", d.on ? "ok" : ""),
+        h("div", { class: "grow" }, h("div", { class: "t" }, d.on ? `${d.providers.find((p) => p.key === d.provider)?.name}: ${d.using}` : "Our AI, inside your plan"),
+          h("div", { class: "m" }, d.last_test?.at ? `Last tested ${ago(d.last_test.at)}` : "")))]),
+      panel("Good to know", [h("ul", { class: "steps" },
+        h("li", {}, "Lowest cost is right for most businesses: answers, bookings and follow-ups."),
+        h("li", {}, "Best quality costs more per reply; use it if your customers ask long or hard questions."),
+        h("li", {}, "The key is tested before it is used, kept encrypted, and never shown again."),
+        h("li", {}, "If your key stops working (no credit), a person from your team is asked to answer the chat."),
+        h("li", {}, "Phone calls keep using the voice included in your plan."))]))),
+  ];
 };
 
 // ---------------------------------------------------------------- start

@@ -230,6 +230,7 @@ def client_rows(db: Session) -> dict:
             "last_active": aware(last).isoformat() if last else None,
             "owner_email": u.email if u and not u.email.endswith(".demo") else "",
             "monthly": plans.PLANS[key]["price"] if key in plans.PAID else 0,
+            "own_ai": (c.ai or {}).get("provider", "") if c.ai_key else "",
         })
     live = [r for r in out if not r["is_demo"]]
     return {"clients": out, "currency": plans.CURRENCY,
@@ -363,7 +364,7 @@ DENSITIES = ("comfortable", "compact")
 CORNERS = ("rounded", "square")
 FONTS = ("Inter", "System", "Serif")
 PAGE_KEYS = ("overview", "pipeline", "contacts", "inbox", "calls", "calendar", "tasks", "items", "reminders", "results", "sources",
-             "campaigns", "automation", "connect", "team", "settings", "plan", "appearance")
+             "campaigns", "automation", "connect", "ai", "team", "settings", "plan", "appearance")
 ICON_NAMES = ("chart", "target", "send", "bolt", "card", "home", "board", "people", "chat", "phone", "calendar", "check", "tag", "bell",
               "team", "gear", "building", "plug", "mic", "note", "star", "brush")
 

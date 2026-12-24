@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from . import crm, plans, prompts, schedule
 from .config import settings
+from . import llm
 from .models import Company, Contact, Conversation, Message, utcnow
 from .niches import niche
 from .tools import Ctx, definitions, run
@@ -91,10 +92,21 @@ def think(db: Session, company: Company, conv: Conversation, client=None) -> str
     # and later messages cost much less. Only the clock and the person are read fresh.
     system = [{"type": "text", "text": same, "cache_control": {"type": "ephemeral"}}, {"type": "text", "text": changing}]
     ctx = Ctx(company=company, channel=conv.channel, known_phone=known)
+    mine = llm.own(company) if client is None else None
+    if mine and mine["kind"] == "openai":   # their own key with another provider: the same tools, the OpenAI-style way
+        words = llm.openai_turns(mine, f"{same}\n{changing}", messages, _tools(company),
+                                 lambda name, args: _json(run(db, ctx, name, args)), MAX_STEPS)
+        _link(db, company, conv, ctx)
+        return words
+    if mine:
+        import anthropic
+
+        client = anthropic.Anthropic(api_key=mine["key"], max_retries=2, timeout=60)
     client = client or _client()
+    model = mine["model"] if mine else settings().chat_model
     words = ""
     for _ in range(MAX_STEPS):
-        r = client.messages.create(model=settings().chat_model, max_tokens=600, system=system, tools=_tools(company), messages=messages)
+        r = client.messages.create(model=model, max_tokens=600, system=system, tools=_tools(company), messages=messages)
         content, calls = [], []
         for block in r.content:
             if block.type == "text":
@@ -143,7 +155,8 @@ def answer(db: Session, company: Company, conv: Conversation, client=None) -> Me
         note = plans.limit_note()
         last_ai = db.scalar(select(Message.text).where(Message.conversation_id == conv.id, Message.role == "ai").order_by(Message.id.desc()))
         return None if last_ai == note else add(db, conv, "ai", note)
-    if (not settings().anthropic_api_key and client is None) or not plans.chats_ok(db, company):
+    mine = llm.own(company) is not None    # their own AI key: their own account pays, so no reply limit from the plan
+    if not mine and ((not settings().anthropic_api_key and client is None) or not plans.chats_ok(db, company)):
         already = db.scalar(select(Message.id).where(Message.conversation_id == conv.id, Message.role == "ai"))
         return None if already else add(db, conv, "ai", OFFLINE)
     try:

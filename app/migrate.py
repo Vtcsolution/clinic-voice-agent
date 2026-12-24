@@ -29,6 +29,8 @@ ADDED: list[tuple[str, str, str]] = [
     ("companies", "site_seen_at", "TIMESTAMP WITH TIME ZONE"),
     ("companies", "theme", "JSON"),
     ("companies", "billing", "JSON"),
+    ("companies", "ai", "JSON"),
+    ("companies", "ai_key", "TEXT DEFAULT ''"),
 ]
 
 

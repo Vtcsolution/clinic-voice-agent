@@ -87,6 +87,8 @@ class Company(Base):
     site_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)   # our code was found on their website
     theme: Mapped[dict | None] = mapped_column(JSON, default=dict, nullable=True)   # colours, sidebar, icons, menu names (clients.clean_theme)
     billing: Mapped[dict | None] = mapped_column(JSON, default=dict, nullable=True)  # payment reminders already sent
+    ai: Mapped[dict | None] = mapped_column(JSON, default=dict, nullable=True)      # their own AI: provider, tier (cheap|best|custom), model, on
+    ai_key: Mapped[str] = mapped_column(Text, default="")                           # their own AI key, encrypted
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = _created()
 

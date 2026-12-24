@@ -152,3 +152,60 @@ def test_payment_reminders_go_once_on_the_days_before_and_the_dashboard_says_it(
         note = clients.bill_note(row, today=three_before)
         assert note["days_left"] == 3 and not note["late"]
         assert clients.bill_note(row, today=c.paid_until - timedelta(days=20)) is None
+
+
+def test_a_business_brings_its_own_ai_key_tests_it_and_its_chats_run_on_it(admin, monkeypatch):
+    import json
+
+    from app import chat, llm
+    from app.db import session
+    from app.models import Company, Contact
+    from tests.test_app import company_row, open_day
+
+    made = make_company(admin, name="Key Clinic", niche="clinic", demo=False, email="boss@keyclinic.example")
+    admin.post(f"/admin/clients/{made['id']}/start", json={"plan": "starter"})
+    owner = owner_client(made["link"])
+    d = owner.get("/api/ai").json()
+    assert not d["on"] and {p["key"] for p in d["providers"]} >= {"anthropic", "openai", "gemini", "groq", "deepseek", "mistral", "openrouter"}
+    assert next(p for p in d["providers"] if p["key"] == "openai")["cheap"] == "gpt-4.1-mini"
+
+    sent = []
+
+    def fake_post(base, key, body, timeout=60):  # noqa: ANN001
+        sent.append((base, key, body))
+        if key == "bad-key":
+            raise RuntimeError("401 invalid api key")
+        if body["max_tokens"] == 10:
+            return {"choices": [{"message": {"content": "OK"}}]}
+        if not any(m["role"] == "tool" for m in body["messages"]):
+            day = open_day(company_row(made["id"]), 2).isoformat()
+            args = {"name": "Lina Haddad", "phone": "0507770001", "day": day, "time": "10:00", "service": "check-up"}
+            return {"choices": [{"message": {"content": "", "tool_calls": [{"id": "t1", "type": "function",
+                                                                             "function": {"name": "book", "arguments": json.dumps(args)}}]}}]}
+        return {"choices": [{"message": {"content": "Done, Lina: booked."}}]}
+
+    monkeypatch.setattr(llm, "_post", fake_post)
+    bad = owner.post("/api/ai/test", json={"provider": "openai", "tier": "cheap", "key": "bad-key"}).json()
+    assert not bad["ok"] and "refused" in bad["why"]
+    r = owner.put("/api/ai", json={"provider": "openai", "tier": "cheap", "key": "bad-key"})
+    assert r.status_code == 422, "a key that does not answer is never saved"
+    assert owner.post("/api/ai/test", json={"provider": "openai", "tier": "best", "key": "sk-good"}).json()["model"] == "gpt-4.1"
+    saved = owner.put("/api/ai", json={"provider": "openai", "tier": "cheap", "key": "sk-good"}).json()
+    assert saved["on"] and saved["using"] == "gpt-4.1-mini" and "sk-good" not in owner.get("/api/ai").text
+    assert next(c for c in admin.get("/admin/clients").json()["clients"] if c["id"] == made["id"])["own_ai"] == "openai"
+    # testing again later needs no key: the saved one is used
+    assert owner.post("/api/ai/test", json={"provider": "openai", "tier": "cheap"}).json()["ok"]
+
+    # a chat runs on their key, with the same tools: the booking is made
+    with session() as db:
+        c = db.get(Company, made["id"])
+        conv = chat.conversation(db, c, "web", "visitor-" + "k" * 30)
+        chat.add(db, conv, "customer", "Book me a check-up, I'm Lina, 0507770001")
+        reply = chat.answer(db, c, conv)
+        assert reply.text == "Done, Lina: booked."
+        assert conv.contact_id and db.get(Contact, conv.contact_id).name == "Lina Haddad"
+    chat_calls = [b for (_, k, b) in sent if b["max_tokens"] == 600]
+    assert chat_calls and all(b["model"] == "gpt-4.1-mini" for b in chat_calls) and chat_calls[0]["tools"][0]["type"] == "function"
+    assert chat_calls[0]["messages"][0]["role"] == "system" and "Key Clinic" in chat_calls[0]["messages"][0]["content"]
+
+    assert owner.request("DELETE", "/api/ai", json={}).json()["on"] is False

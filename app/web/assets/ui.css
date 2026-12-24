@@ -396,3 +396,8 @@ body.th-square { --radius: 3px; }
 body.th-square .btn, body.th-square input, body.th-square select, body.th-square textarea, body.th-square .side nav a, body.th-square .pill { border-radius: 3px; }
 body.th-font-system { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 body.th-font-serif { font-family: Georgia, "Times New Roman", serif; }
+
+/* ---------------------------------------------------------- AI models */
+.tier-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; }
+.tier { display: grid; gap: 3px; text-align: left; font: inherit; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; cursor: pointer; }
+.tier.on { border-color: var(--brand); box-shadow: 0 0 0 2px var(--brand-tint); }
