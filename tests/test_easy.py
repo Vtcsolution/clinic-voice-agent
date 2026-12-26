@@ -63,8 +63,8 @@ def test_start_here_steps_follow_what_is_done(admin):
 def test_a_business_sees_what_is_left_to_set_up(admin):
     owner = owner_client(make_company(admin, demo=False, email="own@biz.test")["link"])
     setup = {s["key"]: s["done"] for s in owner.get("/api/overview").json()["setup"]}
-    assert set(setup) == {"talk", "items", "hours", "knowledge", "whatsapp", "team"}
-    assert setup["whatsapp"] is False and setup["team"] is False
+    assert list(setup) == ["learn", "talk", "site", "channels", "social", "team"]
+    assert setup["channels"] is False and setup["team"] is False and setup["learn"] is False
 
 
 def test_the_app_page_always_loads_the_newest_script(admin):

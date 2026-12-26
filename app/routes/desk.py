@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import automation, channels, chat, crm, leads, plans, schedule, voice, whatsapp
+from .. import automation, channels, chat, crm, leads, plans, schedule, social, voice, whatsapp
 from ..config import settings
 from ..deps import Limiter, Me, db_session, member, no_cross_site, owner
 from ..models import Activity, AdCost, Appointment, Broadcast, Call, Company, Contact, Conversation, Item, Message, Task, User
@@ -108,11 +108,13 @@ def overview(me: Me = Depends(member), db: Session = Depends(db_session)) -> dic
         },
         "pipeline": [{"key": s["key"], "label": s["label"], "count": per_stage.get(s["key"], 0), "value": value.get(s["key"]) or 0} for s in stages],
         "setup": [
+            # the easiest order: the AI learns the business by itself, they try it, then the leads and posts start coming
+            {"key": "learn", "done": bool((c.knowledge or "").strip()) and bool(db.scalar(select(func.count()).select_from(Item).where(Item.company_id == c.id))),
+             "website": c.website},
             {"key": "talk", "done": bool(db.scalar(calls)) or bool(db.scalar(select(func.count()).select_from(Conversation).where(Conversation.company_id == c.id)))},
-            {"key": "items", "done": bool(db.scalar(select(func.count()).select_from(Item).where(Item.company_id == c.id)))},
-            {"key": "hours", "done": bool(c.hours)},
-            {"key": "knowledge", "done": bool((c.knowledge or "").strip())},
-            {"key": "whatsapp", "done": bool(c.wa_phone_number_id)},
+            {"key": "site", "done": bool(c.site_seen_at)},
+            {"key": "channels", "done": bool(c.wa_phone_number_id) or bool(c.fb_page_id or c.ig_account_id)},
+            {"key": "social", "done": bool(social.auto(c)["on"]), "ready": bool(social.ready_platforms(c))},
             {"key": "team", "done": (db.scalar(select(func.count()).select_from(User).where(User.company_id == c.id)) or 0) > 1},
         ],
         "today": [schedule.as_row(a, contacts.get(a.contact_id)) for a in todays],

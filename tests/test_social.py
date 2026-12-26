@@ -145,3 +145,24 @@ def test_x_requests_are_signed_and_the_ai_answer_is_read_safely():
     assert social.parse_posts('Here: {"posts": ["One post", "Two post"]}') == ["One post", "Two post"]
     assert social.parse_posts("First post text here, long enough.\n\nSecond post text here, long enough.") == [
         "First post text here, long enough.", "Second post text here, long enough."]
+
+
+def test_the_easiest_start_one_click_turns_on_social_posts_and_writes_the_first_week(admin, monkeypatch):
+    from app import social
+
+    made = make_company(admin, name="Easy Bakery", niche="salon", demo=False, email="boss@easy.example")
+    owner = owner_client(made["link"])
+    steps = {s["key"]: s for s in owner.get("/api/overview").json()["setup"]}
+    assert list(steps) == ["learn", "talk", "site", "channels", "social", "team"] and not steps["social"]["ready"]
+    assert owner.post("/api/social/quick", json={}).status_code == 409          # nothing connected yet
+
+    monkeypatch.setattr(social, "test_telegram", lambda token, chat: {"ok": True, "why": "ok", "chat": "-1", "username": "easy", "title": "Easy"})
+    owner.put("/api/integrations/telegram", json={"tg_token": "t", "chat": "@easy"})
+    monkeypatch.setattr(social, "write", lambda c, topic, count, plats, emoji, db: [f"Fresh post {i}" for i in range(count)])
+    out = owner.post("/api/social/quick", json={}).json()
+    assert out["auto"]["on"] and out["auto"]["approve"] and out["auto"]["platforms"] == ["telegram"] and out["made"] == 3
+    posts = owner.get("/api/social").json()["posts"]
+    assert len(posts) == 3 and all(p["status"] == "draft" for p in posts)
+    steps = {s["key"]: s for s in owner.get("/api/overview").json()["setup"]}
+    assert steps["social"]["done"]
+    assert owner.post("/api/social/quick", json={}).json()["made"] == 0           # clicked twice: nothing doubles

@@ -508,19 +508,40 @@ function progress(steps) {
 function setupPanel(steps) {
   const c = S.me.company, w = W(), hideKey = `setup-hidden:${c.id || c.slug}`;
   if (!steps.length || steps.every((s) => s.done) || localStorage.getItem(hideKey) === "1") return null;
+  const owner = S.me.user.role !== "staff";
+  const learn = steps.find((s) => s.key === "learn") || {};
+  const site = input("url", learn.website || "", { placeholder: "https://yourwebsite.com", style: "max-width:260px" });
+  const learnBtn = h("span", { class: "row-btns", style: "justify-content:flex-start" }, site,
+    btn("Read it", (e) => act(async () => {
+      if (!/^https?:\/\//.test(site.value.trim())) throw new Error("Type your website address, starting with https://");
+      e.target.disabled = true; e.target.textContent = tr("Reading, about a minute...");
+      try { const o = await api("/api/settings/website", "POST", { url: site.value.trim() }); return o; } finally { e.target.disabled = false; }
+    }, "Done. The AI now knows your services, prices and hours. Check them on the list and Settings."), "small primary"));
+  const social = steps.find((s) => s.key === "social") || {};
   const text = {
-    talk: [`Talk to ${c.agent_name}, your AI agent`, "Open your AI agents page and try a call or a chat. It shows up here right after.", h("a", { class: "btn small", href: `/c/${c.slug}`, target: "_blank" }, "Open the page")],
-    items: [`Add your ${w.items.toLowerCase()}`, "The AI only offers and prices what is listed here.", h("a", { class: "btn small", href: "#items" }, "Add")],
-    hours: ["Set your opening hours", "The AI only books inside these hours.", h("a", { class: "btn small", href: "#settings" }, "Open Settings")],
-    knowledge: ["Tell the AI about your business", "Address, parking, payment, common questions: the AI answers from this.", h("a", { class: "btn small", href: "#settings" }, "Open Settings")],
-    whatsapp: ["Connect your WhatsApp number", "So the AI answers your WhatsApp messages too.", h("a", { class: "btn small", href: "#settings" }, "Open Settings")],
-    team: ["Invite your team", "Each person gets their own login.", h("a", { class: "btn small", href: "#team" }, "Invite")],
+    learn: ["Let the AI learn your business", "Type your website. The AI reads it and fills your services, prices, hours and answers by itself.",
+      owner ? learnBtn : h("a", { class: "btn small", href: "#settings" }, "Open Settings")],
+    talk: [`Try ${c.agent_name}, your AI agent`, "Call or chat on your AI agents page, like a customer. It shows up here right after.",
+      h("a", { class: "btn small", href: `/c/${c.slug}`, target: "_blank" }, "Try it now")],
+    site: ["Put the AI chat on your website", "One line of code, or the WordPress plugin. Your contact forms then send leads here too.",
+      h("a", { class: "btn small", href: "#connect/website" }, "Get the code")],
+    channels: ["Connect WhatsApp or Facebook", "Copy two values from Meta and press Test. Messages are then answered by the AI day and night.",
+      h("a", { class: "btn small", href: "#integrations" }, "Connect")],
+    social: ["Turn on social media posts", "The AI writes 3 posts a week from your services. Each one waits for your OK.",
+      social.ready && owner ? btn("Turn on in one click", () => act(async () => {
+        const o = await api("/api/social/quick", "POST", {});
+        if (o.made) location.hash = "#social/waiting";
+        return o;
+      }, "Social media autopilot is on."), "small primary") : h("a", { class: "btn small", href: social.ready ? "#social/autopilot" : "#integrations" }, social.ready ? "Open" : "Connect a page first")],
+    team: ["Invite your team (optional)", "Each person gets their own login.", h("a", { class: "btn small", href: "#team" }, "Invite")],
   };
-  const next = steps.find((s) => !s.done);
+  const shown = steps.filter((s) => text[s.key]);
+  const next = shown.find((s) => !s.done);
   return h("section", { class: "panel", style: "margin-bottom:16px" },
-    h("h2", {}, "Get set up", h("a", { href: "#", onclick: (e) => { e.preventDefault(); localStorage.setItem(hideKey, "1"); render(); } }, "Hide this")),
-    progress(steps),
-    h("div", { class: "steps" }, ...steps.filter((s) => text[s.key]).map((s, i) => stepRow(i + 1, s.done, s === next, text[s.key][0], text[s.key][1], s.done ? null : text[s.key][2]))));
+    h("h2", {}, "Get set up in a few minutes", h("a", { href: "#", onclick: (e) => { e.preventDefault(); localStorage.setItem(hideKey, "1"); render(); } }, "Hide this")),
+    progress(shown),
+    h("div", { class: "steps" }, ...shown.map((s, i) => stepRow(i + 1, s.done, s === next, text[s.key][0], text[s.key][1], s.done ? null : text[s.key][2]))),
+    h("p", { class: "muted small", style: "margin:8px 0 0" }, "Stuck on a step? Our team can do it with you on a short call."));
 }
 
 function bookingRow(b) {
@@ -1602,7 +1623,20 @@ PAGES.social = async (v, arg) => {
     body = h("div", { class: "stack" }, panel("Autopilot", [form]),
       d.next_best.length ? h("p", { class: "muted small" }, `Next good times: ${d.next_best.map((x) => when(x)).join(", ")}`) : null);
   }
+  const anyReady = d.platforms.some((x) => x.ready);
+  const start = !anyReady
+    ? h("div", { class: "demo-band" }, "Step 1: connect your Facebook page (or LinkedIn, X, Telegram). Then the AI can write and post for you.",
+      h("a", { class: "btn small primary", href: "#integrations" }, icon("plug"), "Connect"))
+    : !d.auto.on && isOwner
+      ? h("div", { class: "demo-band" }, "Easiest start: the AI writes 3 posts a week from your services, and each one waits for your OK.",
+        btn("Turn on in one click", () => act(async () => {
+          const o = await api("/api/social/quick", "POST", {});
+          flash(o.made ? `${o.made} posts written for the coming days. Read them and press OK.` : (o.why || "Autopilot is on."));
+          location.hash = o.made ? "#social/waiting" : "#social/autopilot";
+        }), "small primary"))
+      : null;
   v.body = [
+    start,
     h("div", { class: "stats" }, stat(m.posted, "posted in 30 days"), stat(m.likes, "likes"), stat(m.comments, "comments"),
       stat(m.waiting, "wait for your OK", m.waiting ? "warn" : ""), stat(m.coming, "coming up"), stat(m.failed, "not posted", m.failed ? "warn" : "")),
     panel("Your accounts", [accounts]),
@@ -1975,19 +2009,19 @@ PAGES.connect = async (v, tab = "") => {
   }, whatsapp: () => {
     const f = h("form", { class: "stack" },
       h("ol", { class: "steps" }, h("li", {}, "Open business.facebook.com, WhatsApp Manager, API setup."), h("li", {}, "Copy the Phone number ID and make a permanent access token."),
-        h("li", {}, "Paste both here and press Connect. Messages to your number are answered by the AI from then on.")),
+        h("li", {}, "Paste both here and press Connect. We test them first; messages to your number are answered by the AI from then on.")),
       h("div", { class: "grid2" }, field("Phone number ID", input("phone_number_id", "")), field("Access token", input("token", "", { type: "password" }))),
       owner ? h("div", { class: "row-btns" }, h("button", { type: "submit", class: "btn primary" }, "Connect WhatsApp")) : null);
-    f.onsubmit = async (e) => { e.preventDefault(); await act(() => api("/api/settings/whatsapp", "PUT", { ...Object.fromEntries(new FormData(f).entries()), template: "", language: "en" }), "WhatsApp connected."); };
+    f.onsubmit = async (e) => { e.preventDefault(); await act(async () => flash((await api("/api/integrations/whatsapp", "PUT", Object.fromEntries(new FormData(f).entries()))).why)); };
     return panel("WhatsApp Business", [f, h("p", { class: "muted small" }, "Stuck? Our team can do it with you on a short call.")]);
   }, facebook: () => {
     const f = h("form", { class: "stack" },
       h("ol", { class: "steps" }, h("li", {}, "In Meta Business Suite open Settings, Business assets, and copy your Facebook page ID (and Instagram account ID)."),
-        h("li", {}, "Make a page access token (Meta for Developers, Graph API Explorer) with leads and messages permissions."), h("li", {}, "Paste them here and press Connect.")),
+        h("li", {}, "Make a page access token (Meta for Developers, Graph API Explorer) with leads, messages and posting permissions."), h("li", {}, "Paste them here and press Connect. We test them first.")),
       h("div", { class: "grid2" }, field("Facebook page ID", input("page_id", "")), field("Instagram account ID", input("ig_id", ""))),
       field("Page access token", input("token", "", { type: "password" })),
       owner ? h("div", { class: "row-btns" }, h("button", { type: "submit", class: "btn primary" }, "Connect Facebook and Instagram")) : null);
-    f.onsubmit = async (e) => { e.preventDefault(); await act(() => api("/api/settings/meta", "PUT", Object.fromEntries(new FormData(f).entries())), "Facebook connected."); };
+    f.onsubmit = async (e) => { e.preventDefault(); await act(async () => flash((await api("/api/integrations/meta", "PUT", Object.fromEntries(new FormData(f).entries()))).why)); };
     return panel("Facebook and Instagram", [f]);
   }, calls: () => panel("Phone calls", [
     h("p", { class: "soft small" }, "Your AI agent can answer calls on a phone number and call new leads back. Our team connects the number for you: send us a message and it is done the same day."),

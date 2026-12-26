@@ -557,11 +557,9 @@ def parse_posts(said: str) -> list[str]:
 def run_autopilot(db: Session, now: datetime | None = None, writer=None) -> int:  # noqa: ANN001
     """Once a day per business: if next week has fewer posts than it asked for, the AI writes the rest."""
     now = now or datetime.now(timezone.utc)
-    writer = writer or write
     made = 0
     for c in list(db.scalars(select(Company).where(Company.active.is_(True), Company.is_demo.is_(False), Company.social.is_not(None)))):
-        cfg = auto(c)
-        if not cfg["on"]:
+        if not auto(c)["on"]:
             continue
         clock = now.astimezone(schedule.now(c).tzinfo)
         today = clock.date().isoformat()
@@ -570,33 +568,59 @@ def run_autopilot(db: Session, now: datetime | None = None, writer=None) -> int:
         s = dict(c.social or {})
         s["auto_day"] = today
         c.social = s
-        plats = [p for p in cfg["platforms"] if p in ready_platforms(c)]
-        if not plats:
-            continue
-        week = now + timedelta(days=7)
-        planned = db.scalar(select(func.count()).select_from(SocialPost).where(
-            SocialPost.company_id == c.id, SocialPost.status.in_(("draft", "scheduled")), SocialPost.post_at <= week)) or 0
-        need = cfg["per_week"] - planned
-        if need <= 0:
-            continue
-        slots = [t for t in next_slots(db, c, need, cfg, now) if t <= week + timedelta(days=1)]
-        if not slots:
-            continue
-        try:
-            texts = writer(c, cfg["topics"], len(slots), plats, cfg["emoji"], db)
-        except Exception as exc:  # noqa: BLE001
-            crm.log(db, c.id, None, "social", f"The autopilot could not write next week's posts: {str(exc)[:160]}")
-            continue
-        pictures = list(db.scalars(select(Media).where(Media.company_id == c.id).order_by(Media.used, Media.id))) if cfg["images"] else []
-        for i, (text, at) in enumerate(zip(texts, slots)):
-            pic = pictures[i % len(pictures)] if pictures else None
-            db.add(SocialPost(company_id=c.id, text=text[:5000], platforms=plats, media_id=pic.id if pic else None,
-                              status="draft" if cfg["approve"] else "scheduled", post_at=at, made_by="ai"))
-            made += 1
-        if texts:
-            crm.log(db, c.id, None, "social", f"The AI wrote {min(len(texts), len(slots))} posts for the coming days"
-                    + (". They wait for your OK on Social media." if cfg["approve"] else " and they go out by themselves."))
+        made += fill_week(db, c, now, writer)[0]
     return made
+
+
+def fill_week(db: Session, c: Company, now: datetime | None = None, writer=None) -> tuple[int, str]:  # noqa: ANN001
+    """Write the posts the coming week still needs. (how many, the reason when none)."""
+    now = now or datetime.now(timezone.utc)
+    writer = writer or write
+    cfg = auto(c)
+    plats = [p for p in cfg["platforms"] if p in ready_platforms(c)]
+    if not plats:
+        return 0, "No connected platform is ticked."
+    week = now + timedelta(days=7)
+    planned = db.scalar(select(func.count()).select_from(SocialPost).where(
+        SocialPost.company_id == c.id, SocialPost.status.in_(("draft", "scheduled")), SocialPost.post_at <= week)) or 0
+    need = cfg["per_week"] - planned
+    if need <= 0:
+        return 0, "The coming week already has its posts."
+    slots = [t for t in next_slots(db, c, need, cfg, now) if t <= week + timedelta(days=1)]
+    if not slots:
+        return 0, "No free day in the coming week."
+    try:
+        texts = writer(c, cfg["topics"], len(slots), plats, cfg["emoji"], db)
+    except Exception as exc:  # noqa: BLE001
+        why = f"The autopilot could not write next week's posts: {str(exc)[:160]}"
+        crm.log(db, c.id, None, "social", why)
+        return 0, why
+    pictures = list(db.scalars(select(Media).where(Media.company_id == c.id).order_by(Media.used, Media.id))) if cfg["images"] else []
+    made = 0
+    for i, (text, at) in enumerate(zip(texts, slots)):
+        pic = pictures[i % len(pictures)] if pictures else None
+        db.add(SocialPost(company_id=c.id, text=text[:5000], platforms=plats, media_id=pic.id if pic else None,
+                          status="draft" if cfg["approve"] else "scheduled", post_at=at, made_by="ai"))
+        made += 1
+    if made:
+        crm.log(db, c.id, None, "social", f"The AI wrote {made} posts for the coming days"
+                + (". They wait for your OK on Social media." if cfg["approve"] else " and they go out by themselves."))
+    return made, ""
+
+
+def quick_start(db: Session, c: Company, writer=None) -> dict:  # noqa: ANN001
+    """One click: the autopilot on with good settings (3 a week, Mon Wed Fri 10:00, your OK first, every connected
+    platform), and the first week written at once."""
+    plats = [p for p in ready_platforms(c) if p != "instagram" or db.scalar(select(Media.id).where(Media.company_id == c.id))]
+    if not plats:
+        raise ValueError("Connect Facebook, Instagram, LinkedIn, X or Telegram first (Integrations).")
+    old = auto(c)
+    cfg = clean_auto({**old, "on": True, "approve": True, "platforms": plats,
+                      "per_week": old["per_week"] or 3, "days": old["days"] or [0, 2, 4], "time": old["time"] or "10:00"}, c)
+    if c.is_demo:
+        return {"auto": cfg, "made": 0, "why": "Demo: the autopilot is shown on; it writes once the plan is live."}
+    made, why = fill_week(db, c, None, writer)
+    return {"auto": cfg, "made": made, "why": why}
 
 
 # ------------------------------------------------------------------ the tests for Integrations

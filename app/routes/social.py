@@ -251,6 +251,16 @@ def save_auto(body: dict, me: Me = Depends(owner), db: Session = Depends(db_sess
     return {"ok": True, "auto": cfg}
 
 
+@router.post("/api/social/quick")
+def quick(me: Me = Depends(owner), db: Session = Depends(db_session)) -> dict:
+    """The one-click start: autopilot on with good settings and the first week written."""
+    c = db.get(Company, me.company.id)
+    try:
+        return {"ok": True, **social.quick_start(db, c)}
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
 @files.get("/media/{name}")
 def media_file(name: str, db: Session = Depends(db_session)) -> Response:
     """Public on purpose: Facebook and Instagram fetch the picture by its link. The token is long and random."""
