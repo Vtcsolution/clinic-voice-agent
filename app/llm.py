@@ -116,3 +116,23 @@ def openai_turns(conf: dict, system: str, messages: list[dict], tools: list[dict
             talk.append({"role": "tool", "tool_call_id": c["id"], "content": run_tool(c["function"]["name"], args if isinstance(args, dict) else {})})
         words = ""
     return words
+
+
+def ask(company: Company, system: str, prompt: str, max_tokens: int = 800) -> str:
+    """One question, one answer: on the business's own AI key when it has one, else the platform's model."""
+    from .config import settings
+
+    mine = own(company)
+    if mine and mine["kind"] == "openai":
+        out = _post(mine["base"], mine["key"], {"model": mine["model"], "max_tokens": max_tokens,
+                                                "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]})
+        return (out["choices"][0]["message"].get("content") or "").strip()
+    key = mine["key"] if mine else settings().anthropic_api_key
+    if not key:
+        raise RuntimeError("The AI is not set up yet. Add your own AI key on the AI models page.")
+    import anthropic
+
+    r = anthropic.Anthropic(api_key=key, max_retries=1, timeout=90).messages.create(
+        model=mine["model"] if mine else settings().chat_model, max_tokens=max_tokens, system=system,
+        messages=[{"role": "user", "content": prompt}])
+    return "".join(b.text for b in r.content if b.type == "text").strip()

@@ -218,7 +218,7 @@ def test_integrations_are_tested_before_they_are_saved_and_email_goes_from_their
     admin.post(f"/admin/clients/{made['id']}/start", json={"plan": "starter"})
     owner = owner_client(made["link"])
     items = {i["key"]: i for i in owner.get("/api/integrations").json()["items"]}
-    assert set(items) == {"ai", "whatsapp", "meta", "mailbox", "email", "payment"} and not any(i["on"] for i in items.values())
+    assert set(items) == {"ai", "whatsapp", "meta", "mailbox", "email", "payment", "x", "linkedin", "telegram"} and not any(i["on"] for i in items.values())
 
     # WhatsApp: a wrong token is refused and nothing is saved; a right one connects
     def fake_graph(path, token, fields):  # noqa: ANN001

@@ -24,6 +24,7 @@ const ICONS = {
   mic: '<path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
   note: '<path d="M4 4h16v12l-4 4H4Z"/><path d="M16 20v-4h4"/>',
   star: '<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9Z"/>',
+  share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/>',
   brush: '<path d="M18.4 2.6a2 2 0 0 1 2.9 2.9L11 15.8 8.2 13Z"/><path d="M7 14.5c-2 0-3.5 1.6-3.5 3.6 0 1.3-.8 2.2-1.5 2.4 1 .9 2.5 1.5 4 1.5 2.6 0 4.5-1.9 4.5-4.4Z"/>',
 };
 const icon = (name) => {
@@ -36,7 +37,7 @@ const icon = (name) => {
 const $ = (id) => document.getElementById(id);
 const LEAD = { hot: "Hot", follow_up: "Follow up", cold: "Cold", "": "Not marked" };
 const SOURCE = { call: "Call", chat: "Website chat", whatsapp: "WhatsApp", ad: "Meta ad", portal: "Portal", messenger: "Messenger", instagram: "Instagram", form: "Form", manual: "Added by hand", import: "Import", walk_in: "Walk-in", referral: "Referral" };
-const KIND_ICON = { call: "phone", chat: "chat", whatsapp: "chat", booking: "calendar", note: "note", stage: "board", task: "check", created: "star" };
+const KIND_ICON = { call: "phone", chat: "chat", whatsapp: "chat", booking: "calendar", note: "note", stage: "board", task: "check", created: "star", social: "share" };
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
 const S = { me: null, poll: null };
@@ -191,7 +192,7 @@ function navItems() {
     items.push(["overview", "Overview", "home"], ["pipeline", "Pipeline", "board"], ["contacts", w.contacts, "people"],
       ["inbox", "Inbox", "chat"], ["calls", "AI calls", "phone"], ["calendar", w.bookings, "calendar"], ["tasks", "Follow-ups", "check"],
       ["items", w.items, "tag"], ["reminders", "Reminders", "bell"],
-      ["group", "Grow"], ["results", "Results", "chart"], ["sources", "Ads and sources", "target"], ["campaigns", "Campaigns", "send"],
+      ["group", "Grow"], ["results", "Results", "chart"], ["sources", "Ads and sources", "target"], ["campaigns", "Campaigns", "send"], ["social", "Social media", "share"],
       ["automation", "Automations", "bolt"],
       ["group", "Account"], ["connect", "Connect", "plug"], ["integrations", "Integrations", "gear"], ["ai", "AI models", "bolt"], ["team", "Team", "team"], ["settings", "Settings", "gear"], ["appearance", "Appearance", "brush"], ["plan", "Plan", "card"]);
     // the business's own menu: names, icons, order, what shows
@@ -1395,6 +1396,222 @@ function campaignDialog(connected) {
   }, "Start sending");
 }
 
+// ---------------------------------------------------------------- social media
+
+const PLAT = { facebook: "Facebook", instagram: "Instagram", linkedin: "LinkedIn", x: "X", telegram: "Telegram" };
+const POST_STATUS = { draft: ["Waiting for your OK", "follow_up"], scheduled: ["Coming up", "brand"], posted: ["Posted", "ok"], partly: ["Partly posted", "hot"], failed: ["Failed", "hot"] };
+
+// "2026-12-28T10:00" in the business's own clock, for a time box
+function localInput(iso) {
+  const d = iso ? new Date(iso) : new Date(Date.now() + 3600e3);
+  const tz = S.me.company?.timezone || undefined;
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+    .formatToParts(d).map((x) => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
+}
+const xLength = (t) => t.replace(/https?:\/\/\S+/g, "x".repeat(23)).length;
+
+function readPicture(file) {
+  return new Promise((ok, bad) => {
+    if (!file) return bad(new Error("Pick a picture."));
+    if (file.size > 4 * 1024 * 1024) return bad(new Error("The picture is over 4 MB. Make it smaller and try again."));
+    const r = new FileReader();
+    r.onload = () => ok(r.result);
+    r.onerror = () => bad(new Error("The picture could not be read."));
+    r.readAsDataURL(file);
+  });
+}
+
+async function uploadPicture(file) {
+  const data = await readPicture(file);
+  return (await api("/api/social/media", "POST", { data, name: file.name })).media;
+}
+
+function postDialog(d, p = null) {
+  const ready = d.platforms.filter((x) => x.ready);
+  if (!ready.length) return flash("Connect at least one platform first (Integrations).", true);
+  const picked = new Set(p ? p.platforms : ready.map((x) => x.key));
+  let media = p?.media || null;
+  const count = h("small", { class: "muted" }, "");
+  const text = h("textarea", { name: "text", style: "min-height:150px", maxlength: 5000, placeholder: "What do you want to tell your customers?" }, p?.text || "");
+  const thumbs = h("div", { class: "pic-grid" });
+  const drawThumbs = () => thumbs.replaceChildren(
+    ...d.media.map((m) => h("button", { type: "button", class: `pic ${media?.id === m.id ? "on" : ""}`, title: m.name, onclick: () => { media = media?.id === m.id ? null : m; drawThumbs(); recount(); } },
+      h("img", { src: m.url, alt: "", loading: "lazy" }))),
+    h("label", { class: "pic add" }, "Add a picture", h("input", { type: "file", accept: "image/jpeg,image/png,image/webp", hidden: true, onchange: async (e) => {
+      try { const m = await uploadPicture(e.target.files[0]); d.media.unshift(m); media = m; drawThumbs(); recount(); } catch (err) { flash(err.message, true); }
+    } })));
+  const recount = () => {
+    const f = text.closest("form");
+    const on = f ? [...f.querySelectorAll("input[data-plat]:checked")].map((i) => i.dataset.plat) : [...picked];
+    const t = text.value + (f?.link.value && !text.value.includes(f.link.value) ? `\n\n${f.link.value}` : "");
+    const notes = [`${text.value.length} letters`];
+    if (on.includes("x")) notes.push(xLength(t) > 280 ? `too long for X (${xLength(t)} of 280)` : `X: ${xLength(t)} of 280`);
+    if (on.includes("instagram") && !media) notes.push("Instagram needs a picture");
+    if (on.includes("instagram") && media && media.mime !== "image/jpeg") notes.push("Instagram only takes JPG pictures");
+    count.textContent = notes.join(" . ");
+    count.classList.toggle("bad-text", notes.length > 1 && /too long|needs|only takes/.test(notes.join(" ")));
+  };
+  text.addEventListener("input", recount);
+  const at = input("at", localInput(p?.post_at), { type: "datetime-local" });
+  const whenSel = select("when", [["best", "At the next good time"], ["now", "Post now"], ["at", "At a time I pick"], ["draft", "Keep as a draft"]], p?.post_at ? "at" : "best");
+  const atBox = field("Day and time (your business time)", at);
+  const showAt = () => { atBox.hidden = whenSel.value !== "at"; };
+  whenSel.addEventListener("change", showAt);
+  const form = dialog(p ? "Change the post" : "New post", [
+    field("Post", text, count),
+    field("Link (optional)", input("link", p?.link || "", { placeholder: "https://yourwebsite.com/offer", maxlength: 400, oninput: recount })),
+    h("div", { class: "f" }, "Picture (optional)", thumbs),
+    h("div", { class: "f" }, "Post on", h("div", { class: "row-btns", style: "justify-content:flex-start;flex-wrap:wrap" },
+      ...d.platforms.map((x) => h("label", { class: "check" }, h("input", { type: "checkbox", "data-plat": x.key, checked: picked.has(x.key) && x.ready, disabled: !x.ready, onchange: recount }),
+        x.ready ? x.name : `${x.name} (not connected)`)))),
+    h("div", { class: "grid2" }, field("When", whenSel), atBox),
+  ], async (val, f) => {
+    const platforms = [...f.querySelectorAll("input[data-plat]:checked")].map((i) => i.dataset.plat);
+    const body = { text: val.text, link: val.link, platforms, media_id: media?.id || null, when: val.when, at: val.at };
+    const out = await api(p ? `/api/social/posts/${p.id}` : "/api/social/posts", p ? "PUT" : "POST", body);
+    const st = out.post.status;
+    flash(st === "posted" ? "Posted." : st === "failed" || st === "partly" ? "Some did not go out. The reason is on the post." : st === "draft" ? "Saved as a draft." : `It goes ${when(out.post.post_at)}.`, st === "failed");
+    await render();
+  }, p ? "Save" : "Save post");
+  drawThumbs();
+  showAt();
+  recount();
+  return form;
+}
+
+function writeDialog(d) {
+  const ready = d.platforms.filter((x) => x.ready);
+  if (!ready.length) return flash("Connect at least one platform first (Integrations).", true);
+  dialog("Write posts with AI", [
+    h("p", { class: "soft small" }, "The AI writes from what you sell and what your business says on Settings. It never makes up prices or offers. Each post waits for your OK."),
+    field("About what (optional)", h("textarea", { name: "topic", style: "min-height:70px", maxlength: 600, placeholder: "Our new weekend opening hours, a tip for winter, the offer on page X..." })),
+    h("div", { class: "grid2" }, field("How many", select("count", [[1, "1"], [2, "2"], [3, "3"], [5, "5"], [7, "7"]], 3)),
+      h("label", { class: "check", style: "align-self:end" }, h("input", { type: "checkbox", name: "emoji" }), "Use an emoji")),
+    h("div", { class: "f" }, "For", h("div", { class: "row-btns", style: "justify-content:flex-start;flex-wrap:wrap" },
+      ...ready.map((x) => h("label", { class: "check" }, h("input", { type: "checkbox", "data-plat": x.key, checked: true }), x.name)))),
+  ], async (val, f) => {
+    const platforms = [...f.querySelectorAll("input[data-plat]:checked")].map((i) => i.dataset.plat);
+    const out = await api("/api/social/write", "POST", { topic: val.topic, count: Number(val.count), platforms, emoji: !!val.emoji });
+    flash(`${out.posts.length} posts written. Read them and press OK on the ones you like.`);
+    await render();
+  }, "Write");
+}
+
+function postCard(d, p) {
+  const res = p.results || {};
+  const plats = p.platforms.map((k) => {
+    const r = res[k];
+    if (!r) return pill(PLAT[k] || k);
+    if (r.ok) return r.url ? h("a", { class: "pill ok", href: r.url, target: "_blank", rel: "noopener" }, PLAT[k]) : pill(PLAT[k], "ok");
+    return pill(`${PLAT[k]}: not posted`, "hot");
+  });
+  const why = p.platforms.map((k) => res[k] && !res[k].ok ? h("div", { class: "bad-text small" }, `${PLAT[k]}: ${res[k].why}`) : null);
+  const demo = Object.values(res).some((r) => r.demo);
+  const s = POST_STATUS[p.status] || [p.status, ""];
+  const t = p.stats || {};
+  const buttons = [];
+  if (p.status === "draft") buttons.push(btn("OK, post it", () => act(() => api(`/api/social/posts/${p.id}/approve`, "POST", {}), p.post_at ? `It goes ${when(p.post_at)}.` : "Scheduled."), "small primary"));
+  if (["draft", "scheduled", "failed", "partly"].includes(p.status)) {
+    buttons.push(btn("Change", () => postDialog(d, p), "small"));
+    buttons.push(btn(p.status === "failed" || p.status === "partly" ? "Try again now" : "Post now", () => act(async () => {
+      const o = await api(`/api/social/posts/${p.id}/now`, "POST", {});
+      if (o.status !== "posted") throw new Error("Some did not go out. The reason is on the post.");
+    }, "Posted."), "small"));
+  }
+  buttons.push(btn("Copy", () => act(() => api(`/api/social/posts/${p.id}/copy`, "POST", {}), "A copy is in your drafts."), "small"));
+  buttons.push(btn("Delete", () => confirm(p.status === "posted" ? "Remove it from this list? It stays on the platforms." : "Delete this post?") &&
+    act(() => api(`/api/social/posts/${p.id}`, "DELETE", {}), "Deleted."), "small danger"));
+  return h("div", { class: "social-post" },
+    p.media ? h("img", { class: "social-pic", src: p.media.url, alt: "", loading: "lazy" }) : null,
+    h("div", { class: "grow" },
+      h("div", { class: "row-btns", style: "justify-content:space-between;flex-wrap:wrap" },
+        h("span", {}, pill(s[0], s[1]), " ", p.made_by === "ai" ? pill("Written by AI", "brand") : null),
+        h("span", { class: "muted small" }, p.status === "posted" || p.status === "partly" ? `Posted ${when(p.posted_at)}` : p.post_at ? `Goes ${when(p.post_at)}` : "No time yet")),
+      h("div", { class: "social-text" }, p.text),
+      p.link ? h("div", { class: "small" }, h("a", { href: p.link, target: "_blank", rel: "noopener" }, p.link)) : null,
+      h("div", { class: "row-btns", style: "justify-content:flex-start;flex-wrap:wrap;margin-top:6px" }, ...plats,
+        t.likes || t.comments ? h("span", { class: "muted small" }, `${t.likes} likes, ${t.comments} comments${t.shares ? `, ${t.shares} shares` : ""}`) : null),
+      ...why,
+      demo ? h("div", { class: "muted small" }, "Demo: shown as posted, nothing was really sent.") : null,
+      h("div", { class: "row-btns", style: "justify-content:flex-start;flex-wrap:wrap;margin-top:8px" }, ...buttons)));
+}
+
+PAGES.social = async (v, arg) => {
+  const d = await api("/api/social");
+  const isOwner = S.me.user.role !== "staff";
+  const tab = ["waiting", "coming", "posted", "failed", "pictures", "autopilot"].includes(arg) ? arg : (d.month.waiting ? "waiting" : "coming");
+  v.title = "Social media";
+  v.sub = "Write once and post on Facebook, Instagram, LinkedIn, X and Telegram. The AI can write next week for you.";
+  v.actions = [btn("Write with AI", () => writeDialog(d)), btn("New post", () => postDialog(d), "primary")];
+  const stat = (n, label, cls = "") => h("div", { class: `stat ${cls}` }, h("b", {}, String(n)), h("span", {}, label));
+  const m = d.month;
+  const accounts = h("div", { class: "row-btns", style: "justify-content:flex-start;flex-wrap:wrap" },
+    ...d.platforms.map((x) => pill(x.on ? `${x.name}: connected` : `${x.name}: not connected`, x.on ? "ok" : "")),
+    h("a", { class: "btn small", href: "#integrations" }, icon("plug"), "Connect accounts"));
+  const tabs = h("div", { class: "tabs" }, ...[["waiting", `Waiting for your OK (${m.waiting})`], ["coming", `Coming up (${m.coming})`], ["posted", "Posted"],
+    ["failed", `Not posted (${m.failed})`], ["pictures", `Pictures (${d.media.length})`], ["autopilot", d.auto.on ? "Autopilot: on" : "Autopilot: off"]]
+    .map(([k, label]) => h("a", { href: `#social/${k}`, class: tab === k ? "on" : "" }, label)));
+  const list = (rows, empty) => rows.length ? h("div", { class: "stack" }, ...rows.map((p) => postCard(d, p))) : h("div", { class: "blank" }, empty);
+  const byTime = (a, b) => new Date(a.post_at || 0) - new Date(b.post_at || 0);
+  let body;
+  if (tab === "waiting") body = list(d.posts.filter((p) => p.status === "draft").sort(byTime), "Nothing waits for your OK. Press Write with AI to get posts for the coming days.");
+  else if (tab === "coming") body = list(d.posts.filter((p) => p.status === "scheduled").sort(byTime), "Nothing is planned. Press New post, or turn on the autopilot.");
+  else if (tab === "posted") body = list(d.posts.filter((p) => p.status === "posted"), "Nothing posted yet.");
+  else if (tab === "failed") body = list(d.posts.filter((p) => p.status === "failed" || p.status === "partly"), "Everything went out.");
+  else if (tab === "pictures") {
+    body = h("div", { class: "stack" },
+      h("p", { class: "soft small" }, "Pictures you add here can be used in any post. The autopilot uses them in turn. Instagram only takes JPG pictures."),
+      h("div", { class: "pic-grid big" },
+        h("label", { class: "pic add" }, "Add pictures", h("input", { type: "file", multiple: true, accept: "image/jpeg,image/png,image/webp", hidden: true, onchange: async (e) => {
+          for (const f of e.target.files) { try { await uploadPicture(f); } catch (err) { flash(`${f.name}: ${err.message}`, true); } }
+          await render();
+        } })),
+        ...d.media.map((pic) => h("div", { class: "pic" }, h("img", { src: pic.url, alt: "", loading: "lazy" }),
+          h("button", { type: "button", class: "pic-del", title: "Delete", onclick: () => confirm("Delete this picture?") && act(() => api(`/api/social/media/${pic.id}`, "DELETE", {}), "Deleted.") }, "x"),
+          h("small", {}, pic.used ? `used ${pic.used}x` : "not used yet")))));
+  } else {
+    const a = d.auto;
+    const form = h("form", { class: "stack" },
+      h("label", { class: "check" }, h("input", { type: "checkbox", name: "on", checked: a.on }), "Turn on: the AI writes posts for the coming days by itself"),
+      h("div", { class: "grid3" },
+        field("Posts a week", select("per_week", [1, 2, 3, 4, 5, 7, 10, 14].map((n) => [n, String(n)]), a.per_week)),
+        field("At (your business time)", input("time", a.time, { type: "time" })),
+        field("Before it goes out", select("approve", [["1", "Wait for my OK"], ["0", "Post by itself"]], a.approve ? "1" : "0"))),
+      h("div", { class: "f" }, "On these days", h("div", { class: "row-btns", style: "justify-content:flex-start;flex-wrap:wrap" },
+        ...DAYS.map((day, i) => h("label", { class: "check" }, h("input", { type: "checkbox", "data-day": i, checked: a.days.includes(i) }), day.slice(0, 3))))),
+      h("div", { class: "f" }, "Post on", h("div", { class: "row-btns", style: "justify-content:flex-start;flex-wrap:wrap" },
+        ...d.platforms.map((x) => h("label", { class: "check" }, h("input", { type: "checkbox", "data-plat": x.key, checked: a.platforms.includes(x.key) && x.ready, disabled: !x.ready }),
+          x.ready ? x.name : `${x.name} (not connected)`)))),
+      field("What to post about (optional)", h("textarea", { name: "topics", style: "min-height:80px", maxlength: 1500, placeholder: "Our services, tips for customers, the weekend offer, new arrivals..." }, a.topics),
+        "Empty: the AI takes turns with what you sell and useful tips. It never makes up prices or offers."),
+      h("div", { class: "grid2" },
+        h("label", { class: "check" }, h("input", { type: "checkbox", name: "images", checked: a.images }), "Use my pictures in turn"),
+        h("label", { class: "check" }, h("input", { type: "checkbox", name: "emoji", checked: a.emoji }), "Use an emoji")),
+      d.demo ? h("div", { class: "demo-band" }, "In a demo the autopilot is shown, but it does not write or post. It starts once the plan is live.") : null,
+      isOwner ? h("div", { class: "row-btns" }, h("button", { type: "submit", class: "btn primary" }, "Save autopilot")) : h("p", { class: "muted small" }, "Only the owner can change the autopilot."));
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const val = Object.fromEntries(new FormData(form).entries());
+      await act(() => api("/api/social/auto", "PUT", {
+        on: !!val.on, per_week: Number(val.per_week), time: val.time, approve: val.approve === "1", topics: val.topics || "", images: !!val.images, emoji: !!val.emoji,
+        days: [...form.querySelectorAll("input[data-day]:checked")].map((i) => Number(i.dataset.day)),
+        platforms: [...form.querySelectorAll("input[data-plat]:checked")].map((i) => i.dataset.plat),
+      }), "Saved.");
+    };
+    body = h("div", { class: "stack" }, panel("Autopilot", [form]),
+      d.next_best.length ? h("p", { class: "muted small" }, `Next good times: ${d.next_best.map((x) => when(x)).join(", ")}`) : null);
+  }
+  v.body = [
+    h("div", { class: "stats" }, stat(m.posted, "posted in 30 days"), stat(m.likes, "likes"), stat(m.comments, "comments"),
+      stat(m.waiting, "wait for your OK", m.waiting ? "warn" : ""), stat(m.coming, "coming up"), stat(m.failed, "not posted", m.failed ? "warn" : "")),
+    panel("Your accounts", [accounts]),
+    tabs,
+    h("div", { class: "panel" }, body),
+    h("p", { class: "muted small" }, "Likes and comments are read from Facebook and Instagram every few hours. Messages people send you on Messenger and Instagram land in the Inbox."),
+  ];
+};
+
 // ---------------------------------------------------------------- automations
 
 PAGES.automation = async (v) => {
@@ -2003,6 +2220,15 @@ const INTEG_FIELDS = {
       ["from", "From address", "", "", "hello@yourbusiness.com"], ["name", "From name", "", "", "Your business"]] },
   payment: { steps: ["A payment link from Stripe, PayPal or your bank (any https link).", "The AI sends it when a booking needs a deposit."],
     fields: [["link", "Payment link", "", "", "https://buy.stripe.com/..."]] },
+  x: { steps: ["developer.x.com: make a project and an app (the free plan can post).", "In the app's settings set User authentication to Read and Write.",
+    "Keys and tokens: copy the API key and secret, then make the access token and secret (after Read and Write is set)."],
+    fields: [["x_key", "API key", "secret", "has_x"], ["x_secret", "API key secret", "secret", "has_x"], ["x_token", "Access token", "secret", "has_x"], ["x_token_secret", "Access token secret", "secret", "has_x"]] },
+  linkedin: { steps: ["linkedin.com/developers: make an app and add the products Sign In with LinkedIn and Share on LinkedIn.",
+    "Make an access token with openid, profile and w_member_social (the token tool in the app). Tokens last 60 days.",
+    "For a company page: type its number. That needs LinkedIn's page permission (Community Management) on your app."],
+    fields: [["li_token", "Access token", "secret", "has_li"], ["org", "Company page number (optional)", "", "", "12345678"]] },
+  telegram: { steps: ["In Telegram open @BotFather, send /newbot and copy the bot token.", "Add the bot to your channel as an admin that can post.", "Type the channel's @name (or its ID)."],
+    fields: [["tg_token", "Bot token", "secret", "has_tg"], ["chat", "Channel", "", "", "@yourchannel"]] },
 };
 
 PAGES.integrations = async (v) => {

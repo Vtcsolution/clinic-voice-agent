@@ -135,6 +135,28 @@ def payments_to_check() -> int:
         return billing.remind_team(db)
 
 
+def social_posts() -> int:
+    """Scheduled social posts whose time has come."""
+    from . import social
+
+    with session() as db:
+        return social.publish_due(db)
+
+
+def social_autopilot() -> int:
+    from . import social
+
+    with session() as db:
+        return social.run_autopilot(db)
+
+
+def social_stats() -> int:
+    from . import social
+
+    with session() as db:
+        return social.refresh_stats(db)
+
+
 def voice_agents() -> str:
     from . import voice
 
@@ -145,7 +167,8 @@ async def forever() -> None:
     tick = 0
     while True:
         for every, job in ((1, send_reminders), (1, run_automations), (2, read_mailboxes), (5, send_queued_emails), (10, weekly_reports), (60, payment_reminders),
-                           (60, nudge_new_clients), (5, paypal_orders), (30, payments_to_check), (60, voice_agents)):
+                           (60, nudge_new_clients), (5, paypal_orders), (30, payments_to_check), (60, voice_agents),
+                           (1, social_posts), (30, social_autopilot), (180, social_stats)):
             if tick % every:
                 continue
             try:

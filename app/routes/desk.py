@@ -1075,7 +1075,7 @@ def approve_booking(booking_id: int, to: str, me: Me = Depends(member), db: Sess
 
 # ------------------------------------------------------------------ the bell: what the AI and customers just did
 
-NOTICE_KINDS = ("created", "booking", "call", "chat", "whatsapp", "task")
+NOTICE_KINDS = ("created", "booking", "call", "chat", "whatsapp", "task", "social")
 
 
 @router.get("/notices")

@@ -10,6 +10,7 @@ PANELS: list[tuple[str, str, tuple[str, ...]]] = [
     ("crm", "Leads and pipeline", ("pipeline", "contacts", "tasks")),
     ("bookings", "Bookings and reminders", ("calendar", "items", "reminders")),
     ("grow", "Results, ads, campaigns, automations", ("results", "sources", "campaigns", "automation")),
+    ("social", "Social media posting", ("social",)),
 ]
 KEYS = [p[0] for p in PANELS]
 

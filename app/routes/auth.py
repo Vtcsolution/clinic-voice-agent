@@ -99,7 +99,7 @@ def me(who: Me = Depends(current), db: Session = Depends(db_session)) -> dict:
                  "has_password": bool(who.user.password_hash)},
         "company": None if c is None else {
             "id": c.id, "name": c.name, "slug": c.slug, "niche": c.niche, "niche_label": n.label, "name_check": n.name_check, "is_demo": c.is_demo,
-            "currency": c.currency, "agent_name": c.agent_name, "hidden_pages": panels.hidden_pages(c),
+            "currency": c.currency, "timezone": c.timezone, "agent_name": c.agent_name, "hidden_pages": panels.hidden_pages(c),
             "words": {"contact": n.contact, "contacts": n.contacts, "booking": n.booking, "bookings": n.bookings,
                       "item": n.item, "items": n.items, "resource": n.resource, "resources": n.resources},
             "stages": c.stages or n.stages, "contact_fields": n.contact_fields, "item_fields": n.item_fields,

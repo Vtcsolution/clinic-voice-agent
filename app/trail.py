@@ -18,7 +18,7 @@ LOOK = "gd_look"                    # a cookie on the browser of our own team: w
 AGAIN = timedelta(minutes=30)       # the same thing again within this time is not said twice
 PAGES = {"overview": "Overview", "pipeline": "Pipeline", "contacts": "Contacts", "contact": "A contact", "inbox": "Inbox", "calls": "AI calls",
          "calendar": "Appointments", "tasks": "Follow-ups", "items": "Services", "reminders": "Reminders", "results": "Results", "sources": "Ads and sources",
-         "campaigns": "Campaigns", "automation": "Automation", "team": "Team", "settings": "Settings", "plan": "Plan"}
+         "campaigns": "Campaigns", "social": "Social media", "automation": "Automation", "team": "Team", "settings": "Settings", "plan": "Plan"}
 
 
 def mark_ours(response: Response) -> None:

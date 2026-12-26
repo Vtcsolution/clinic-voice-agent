@@ -111,3 +111,6 @@ def seed(db: Session, company: Company) -> None:
         if c.lead_status == "follow_up":
             db.add(Task(company_id=company.id, contact_id=c.id, title=f"Call back {c.name.split()[0]}: {c.interest}", source="demo",
                         due_at=datetime.now(timezone.utc) + timedelta(hours=4)))
+    from . import social
+
+    social.seed_demo(db, company)

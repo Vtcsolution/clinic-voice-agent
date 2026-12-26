@@ -143,7 +143,8 @@ def integration_test(kind: str, body: dict, me: Me = Depends(owner), db: Session
     """Try it with what was typed (an empty secret means the saved one). Nothing is saved."""
     c = db.get(Company, me.company.id)
     result = integrations.run_test(c, _kind(kind), body or {}, me.user.email)
-    if not any(str((body or {}).get(k) or "").strip() for k in ("token", "password")):
+    secrets = ("token", "password", "x_key", "x_secret", "x_token", "x_token_secret", "li_token", "tg_token")
+    if not any(str((body or {}).get(k) or "").strip() for k in secrets):
         integrations.note(c, kind, result)    # a test of what is saved is kept as its last test
     return result
 
@@ -156,7 +157,7 @@ def integration_save(kind: str, body: dict, me: Me = Depends(owner), db: Session
     if not result["ok"]:
         raise HTTPException(status_code=422, detail=result["why"])
     try:
-        integrations.save(db, c, kind, body or {})
+        integrations.save(db, c, kind, body or {}, result)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     integrations.note(c, kind, result)

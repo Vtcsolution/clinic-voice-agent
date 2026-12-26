@@ -7,6 +7,9 @@ passed, and its last test is shown, so the business knows it works before it cou
     mailbox    the mailbox that gets lead emails (IMAP)
     email      its own email sending (SMTP): campaigns and receipts go from its own address
     payment    its payment link (Stripe, PayPal...): the AI sends it for deposits
+    x          X (Twitter) posting: its own developer app keys (social.py)
+    linkedin   LinkedIn posting: its own access token, profile or company page
+    telegram   Telegram channel posting: its own bot, an admin of the channel
 """
 
 from __future__ import annotations
@@ -33,7 +36,11 @@ KINDS = {
     "mailbox": {"name": "Lead emails", "what": "Emails from portals and marketplaces become leads and are answered at once."},
     "email": {"name": "Your email sending", "what": "Campaigns, receipts and summaries go from your own email address."},
     "payment": {"name": "Payment link", "what": "The AI sends your payment link to take deposits for bookings."},
+    "x": {"name": "X (Twitter) posting", "what": "Your social posts also go out on your X account."},
+    "linkedin": {"name": "LinkedIn posting", "what": "Your social posts also go out on your LinkedIn profile or company page."},
+    "telegram": {"name": "Telegram channel", "what": "Your social posts also go out on your Telegram channel."},
 }
+SOCIAL_SECRETS = {"x": ("x_key", "x_secret", "x_token", "x_token_secret"), "linkedin": ("li_token",), "telegram": ("tg_token",)}
 
 
 def _ok(detail: str) -> dict:
@@ -163,8 +170,16 @@ def _secret(new: str, saved: str) -> str:
         return ""
 
 
+def _social_values(c: Company, v: dict, kind: str) -> dict:
+    """What was typed, with each empty secret filled from the saved one."""
+    from . import social
+
+    saved = social.keys(c)
+    return {n: str(v.get(n) or "").strip() or saved.get(n, "") for n in SOCIAL_SECRETS[kind]}
+
+
 def state(c: Company) -> list[dict]:
-    from . import llm
+    from . import llm, social
 
     checks = c.checks or {}
     smtp = c.smtp or {}
@@ -175,7 +190,9 @@ def state(c: Company) -> list[dict]:
         "mailbox": bool(c.imap_host and c.imap_user and c.imap_password),
         "email": bool(smtp.get("host") and c.smtp_password),
         "payment": bool(automation.get(c).get("payment_link")),
+        **{k: v for k, v in social.connected(c).items() if k in SOCIAL_SECRETS},
     }
+    sk, acc = social.keys(c), social.accounts(c)
     values = {
         "ai": {"provider": (c.ai or {}).get("provider", "")},
         "whatsapp": {"phone_number_id": c.wa_phone_number_id, "has_token": bool(c.wa_token)},
@@ -184,6 +201,9 @@ def state(c: Company) -> list[dict]:
         "email": {"host": smtp.get("host", ""), "port": smtp.get("port", 465), "user": smtp.get("user", ""), "from": smtp.get("from", ""),
                   "name": smtp.get("name", ""), "has_password": bool(c.smtp_password)},
         "payment": {"link": automation.get(c).get("payment_link", "")},
+        "x": {"username": acc.get("x", {}).get("username", ""), "has_x": bool(sk.get("x_key"))},
+        "linkedin": {"org": acc.get("linkedin", {}).get("org", ""), "name": acc.get("linkedin", {}).get("name", ""), "has_li": bool(sk.get("li_token"))},
+        "telegram": {"chat": acc.get("telegram", {}).get("input", ""), "has_tg": bool(sk.get("tg_token"))},
     }
     return [{"key": k, **KINDS[k], "on": on[k], "values": values[k], "last_test": checks.get(k)} for k in KINDS]
 
@@ -202,6 +222,15 @@ def run_test(c: Company, kind: str, v: dict, owner_email: str = "") -> dict:
                           owner_email if v.get("send_test") else "", str(v.get("name") or c.name))
     if kind == "payment":
         return test_payment(str(v.get("link") or ""))
+    if kind in SOCIAL_SECRETS:
+        from . import social
+
+        k, acc = _social_values(c, v, kind), social.accounts(c)
+        if kind == "x":
+            return social.test_x(k)
+        if kind == "linkedin":
+            return social.test_linkedin(k["li_token"], str(v.get("org") if "org" in v else acc.get("linkedin", {}).get("org", "")))
+        return social.test_telegram(k["tg_token"], str(v.get("chat") or acc.get("telegram", {}).get("input", "")))
     return _bad("Unknown connection.")
 
 
@@ -219,8 +248,22 @@ def note(c: Company, kind: str, result: dict) -> None:
     c.checks = checks
 
 
-def save(db: Session, c: Company, kind: str, v: dict) -> None:
+def save(db: Session, c: Company, kind: str, v: dict, result: dict | None = None) -> None:
     """Called only after the test passed."""
+    if kind in SOCIAL_SECRETS:
+        from . import social
+
+        result = result or {}
+        social.set_keys(c, {**social.keys(c), **_social_values(c, v, kind)})
+        if kind == "x":
+            social.set_account(c, "x", {"username": result.get("username", "")})
+        elif kind == "linkedin":
+            org = "".join(ch for ch in str(v.get("org") or "") if ch.isdigit())
+            social.set_account(c, "linkedin", {"author": result.get("author", ""), "name": result.get("name", ""), "org": org})
+        else:
+            social.set_account(c, "telegram", {"chat": result.get("chat", ""), "username": result.get("username", ""),
+                                               "title": result.get("title", ""), "input": str(v.get("chat") or "").strip()[:120]})
+        return
     if kind == "whatsapp":
         pid = "".join(ch for ch in str(v.get("phone_number_id") or c.wa_phone_number_id) if ch.isdigit())
         if db.scalar(select(Company.id).where(Company.wa_phone_number_id == pid, Company.id != c.id)):
@@ -269,6 +312,11 @@ def remove(c: Company, kind: str) -> None:
         c.automation = cfg
     elif kind == "ai":
         c.ai, c.ai_key = {}, ""
+    elif kind in SOCIAL_SECRETS:
+        from . import social
+
+        social.set_keys(c, {k: v for k, v in social.keys(c).items() if k not in SOCIAL_SECRETS[kind]})
+        social.set_account(c, kind, None)
     checks = dict(c.checks or {})
     checks.pop(kind, None)
     c.checks = checks

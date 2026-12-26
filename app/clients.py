@@ -414,9 +414,9 @@ DENSITIES = ("comfortable", "compact")
 CORNERS = ("rounded", "square")
 FONTS = ("Inter", "System", "Serif")
 PAGE_KEYS = ("overview", "pipeline", "contacts", "inbox", "calls", "calendar", "tasks", "items", "reminders", "results", "sources",
-             "campaigns", "automation", "connect", "integrations", "ai", "team", "settings", "plan", "appearance")
+             "campaigns", "social", "automation", "connect", "integrations", "ai", "team", "settings", "plan", "appearance")
 ICON_NAMES = ("chart", "target", "send", "bolt", "card", "home", "board", "people", "chat", "phone", "calendar", "check", "tag", "bell",
-              "team", "gear", "building", "plug", "mic", "note", "star", "brush")
+              "team", "gear", "building", "plug", "mic", "note", "star", "brush", "share")
 
 
 def clean_theme(raw: dict) -> dict:

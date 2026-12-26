@@ -10,7 +10,7 @@ def test_a_demo_is_trained_with_one_prompt_and_shows_only_what_was_asked(admin):
     made = r.json()
     row = next(c for c in admin.get("/admin/companies").json()["companies"] if c["id"] == made["id"])
     assert row["panels"] == ["calls"] and "Never confirm" in row["brief"]
-    assert [p["key"] for p in admin.get("/admin/companies").json()["panels"]] == ["calls", "chat", "crm", "bookings", "grow"]
+    assert [p["key"] for p in admin.get("/admin/companies").json()["panels"]] == ["calls", "chat", "crm", "bookings", "grow", "social"]
 
     # the prospect's menu: the call page stays, the rest of the product is gone
     owner = owner_client(made["link"])
@@ -31,7 +31,7 @@ def test_a_demo_is_trained_with_one_prompt_and_shows_only_what_was_asked(admin):
 
     # changed later in one step; everything ticked means everything shown
     r = admin.put(f"/admin/companies/{made['id']}/train", json={"brief": "Now we also sell boats.", "agent_name": "Maya",
-                                                                "panels": ["calls", "chat", "crm", "bookings", "grow"]})
+                                                                "panels": ["calls", "chat", "crm", "bookings", "grow", "social"]})
     assert r.status_code == 200 and r.json()["panels"] == []
     me = owner.get("/auth/me").json()["company"]
     assert me["hidden_pages"] == [] and me["agent_name"] == "Maya"

@@ -3,7 +3,7 @@
 from datetime import date, datetime, timezone
 
 from sqlalchemy import (
-    JSON, Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text,
+    JSON, Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, LargeBinary, String, Text, UniqueConstraint, text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -92,6 +92,8 @@ class Company(Base):
     smtp: Mapped[dict | None] = mapped_column(JSON, default=dict, nullable=True)    # their own email sending: host, port, user, from, name
     smtp_password: Mapped[str] = mapped_column(Text, default="")                    # encrypted
     checks: Mapped[dict | None] = mapped_column(JSON, default=dict, nullable=True)  # the last test of each connection (integrations.py)
+    social: Mapped[dict | None] = mapped_column(JSON, default=dict, nullable=True)  # social accounts (no secrets) and the autopilot (social.py)
+    social_keys: Mapped[str] = mapped_column(Text, default="")                      # X, LinkedIn and Telegram secrets, encrypted JSON
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = _created()
 
@@ -425,4 +427,37 @@ class AnnouncementSeen(Base):
     id: Mapped[int] = _id()
     company_id: Mapped[int] = _company()
     announcement_id: Mapped[int] = mapped_column(ForeignKey("announcements.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = _created()
+
+
+class Media(Base):
+    """A picture for social posts. Served at /media/<token> so Facebook and Instagram can fetch it."""
+    __tablename__ = "media"
+    id: Mapped[int] = _id()
+    company_id: Mapped[int] = _company()
+    token: Mapped[str] = mapped_column(String(40), unique=True)
+    mime: Mapped[str] = mapped_column(String(30))
+    name: Mapped[str] = mapped_column(String(120), default="")
+    size: Mapped[int] = mapped_column(Integer, default=0)
+    used: Mapped[int] = mapped_column(Integer, default=0)
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = _created()
+
+
+class SocialPost(Base):
+    """One post to one or more platforms: a draft waiting for the OK, scheduled, posted, partly posted or failed."""
+    __tablename__ = "social_posts"
+    id: Mapped[int] = _id()
+    company_id: Mapped[int] = _company()
+    text: Mapped[str] = mapped_column(Text, default="")
+    link: Mapped[str] = mapped_column(String(400), default="")
+    media_id: Mapped[int | None] = mapped_column(ForeignKey("media.id", ondelete="SET NULL"), nullable=True)
+    platforms: Mapped[list | None] = mapped_column(JSON, default=list, nullable=True)
+    status: Mapped[str] = mapped_column(String(12), default="draft", index=True)
+    post_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    results: Mapped[dict | None] = mapped_column(JSON, default=dict, nullable=True)   # per platform: ok, id, url, why, at
+    stats: Mapped[dict | None] = mapped_column(JSON, default=dict, nullable=True)     # per platform: likes, comments, shares
+    made_by: Mapped[str] = mapped_column(String(10), default="team")                  # team | ai
+    tries: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = _created()

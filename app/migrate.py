@@ -34,6 +34,8 @@ ADDED: list[tuple[str, str, str]] = [
     ("companies", "smtp", "JSON"),
     ("companies", "smtp_password", "TEXT DEFAULT ''"),
     ("companies", "checks", "JSON"),
+    ("companies", "social", "JSON"),
+    ("companies", "social_keys", "TEXT DEFAULT ''"),
 ]
 
 
