@@ -183,18 +183,19 @@ function dialog(title, kids, onSubmit, okLabel = "Save") {
 
 // ---------------------------------------------------------------- shell
 
-const FOLDING = ["Grow", "Account"];
+const FOLDING = ["More"];
 
 function navItems() {
   const items = [];
   if (S.me.company) {
     const w = W();
-    items.push(["overview", "Overview", "home"], ["pipeline", "Pipeline", "board"], ["contacts", w.contacts, "people"],
-      ["inbox", "Inbox", "chat"], ["calls", "AI calls", "phone"], ["calendar", w.bookings, "calendar"], ["tasks", "Follow-ups", "check"],
-      ["items", w.items, "tag"], ["reminders", "Reminders", "bell"],
-      ["group", "Grow"], ["results", "Results", "chart"], ["sources", "Ads and sources", "target"], ["campaigns", "Campaigns", "send"], ["social", "Social media", "share"],
-      ["automation", "Automations", "bolt"],
-      ["group", "Account"], ["connect", "Connect", "plug"], ["integrations", "Integrations", "gear"], ["ai", "AI models", "bolt"], ["team", "Team", "team"], ["settings", "Settings", "gear"], ["appearance", "Appearance", "brush"], ["plan", "Plan", "card"]);
+    // Easy menu: what people use every day on top, setting up below, everything else folded under More.
+    items.push(["overview", "Home", "home"], ["inbox", "Inbox", "chat"], ["calls", "AI calls", "phone"], ["contacts", w.contacts, "people"],
+      ["calendar", w.bookings, "calendar"], ["tasks", "Follow-ups", "check"], ["social", "Social media", "share"],
+      ["group", "Set up"], ["connect", "Connect", "plug"], ["plan", "Plan", "card"],
+      ["group", "More"], ["pipeline", "Pipeline", "board"], ["items", w.items, "tag"], ["reminders", "Reminders", "bell"],
+      ["results", "Results", "chart"], ["sources", "Ads and sources", "target"], ["campaigns", "Campaigns", "send"], ["automation", "Automations", "bolt"],
+      ["integrations", "Integrations", "gear"], ["ai", "AI models", "bolt"], ["team", "Team", "team"], ["settings", "Settings", "gear"], ["appearance", "Appearance", "brush"]);
     // the business's own menu: names, icons, order, what shows
     const menu = S.me.theme?.menu || {};
     for (const it of items) {
@@ -221,6 +222,8 @@ function drawShell() {
   $("company").textContent = c ? c.name : S.me.brand;
   $("niche").textContent = c ? c.niche_label : "Platform admin";
   $("public-page").hidden = !c;
+  $("help").hidden = !c;
+  $("help").textContent = tr("Help");
   if (c) $("public-page").href = `/c/${c.slug}`;
   $("check-page").hidden = !c?.name_check;
   if (c) $("check-page").href = `/check/${c.slug}`;
@@ -451,7 +454,7 @@ PAGES.records = async (v) => {
 PAGES.overview = async (v) => {
   const o = await api("/api/overview");
   const w = W();
-  v.title = "Overview";
+  v.title = "Home";
   v.sub = o.today_said;
   v.actions = [btn(`Add ${w.contact.toLowerCase()}`, () => contactDialog()), btn(`Book a ${w.booking.toLowerCase()}`, () => bookingDialog(), "primary")];
   const st = o.stats;
@@ -1689,7 +1692,7 @@ PAGES.automation = async (v) => {
       field("Deposit (% of the price)", input("deposit_percent", a.deposit_percent || 0, { type: "number", min: 0, max: 100 }),
         "0 = no deposit. The system works out every total and deposit from your prices; the AI never does the sum itself.")]),
     panel("Confirm before it is booked", [
-      on("confirm_first", `Every ${w.booking.toLowerCase()} the AI takes is only a request. It waits on the Overview for your Confirmed or Not available, and the AI never promises a date.`, a.confirm_first),
+      on("confirm_first", `Every ${w.booking.toLowerCase()} the AI takes is only a request. It waits on the Home page for your Confirmed or Not available, and the AI never promises a date.`, a.confirm_first),
       field("Message when you press Confirmed", text("confirm_text", a.confirm_text), "Words filled in: {name} {what} {day} {time}. Your payment link is added when one is set."),
       field("Message when you press Not available", text("decline_text", a.decline_text))]),
     panel("7. Weekly report and alerts", [on("report_on", "Email the owners the results every Monday morning", a.report_on),
@@ -2034,7 +2037,9 @@ PAGES.connect = async (v, tab = "") => {
     code(d.lead_address),
     h("p", { class: "muted small" }, "In Zapier: add the step Webhooks by Zapier, POST, paste this address, and map name, phone, email and message."),
   ]) }[pick] || (() => null);
-  v.body = [cards, body()];
+  const more = h("div", { class: "demo-band" }, "More connections: your own email sending, payment link, LinkedIn, X and Telegram. Each one is tested before it is saved.",
+    h("a", { class: "btn small", href: "#integrations" }, icon("gear"), "Open Integrations"));
+  v.body = [cards, more, body()];
 };
 
 // ---------------------------------------------------------------- appearance: each business makes the dashboard its own
@@ -2307,8 +2312,41 @@ PAGES.integrations = async (v) => {
     h("p", { class: "muted small" }, "Keys are kept encrypted and never shown again. Your website code and lead address are on the Connect page. Phone calls use the voice included in your plan; our team connects your phone number.")];
 };
 
+// ---------------------------------------------------------------- help: "how do I...?" in short steps
+
+async function helpDialog(first = "") {
+  const box = h("div", { class: "help-answer" });
+  const q = input("question", first, { placeholder: "How do I connect WhatsApp?", maxlength: 400, autocomplete: "off" });
+  const team = S.me.whatsapp ? h("a", { class: "btn small", href: waLink(S.me.whatsapp, `Hello, I need help with ${S.me.company?.name || "my CRM"}.`), target: "_blank", rel: "noopener" }, icon("chat"), "Ask our team on WhatsApp") : null;
+  const show = (a) => box.replaceChildren(
+    h("h3", { class: "h" }, a.title),
+    a.steps.length > 1 ? h("ol", { class: "steps" }, ...a.steps.map((x) => h("li", {}, x))) : h("p", { style: "white-space:pre-wrap" }, a.steps[0] || ""),
+    h("div", { class: "row-btns", style: "justify-content:flex-start;flex-wrap:wrap" },
+      a.link ? h("a", { class: "btn primary small", href: a.link, onclick: () => $("dialog").close() }, a.label || "Open the page") : null,
+      a.from === "none" ? team : null),
+    a.more?.length ? h("div", { class: "muted small", style: "margin-top:8px" }, "Also: ", ...a.more.map((t, i) => [i ? ", " : "", h("a", { href: "#", onclick: (e) => { e.preventDefault(); q.value = t; ask(); } }, t)])) : null);
+  const ask = async () => {
+    if (q.value.trim().length < 2) return;
+    box.replaceChildren(h("span", { class: "muted" }, "Looking..."));
+    try { show(await api("/api/help", "POST", { question: q.value.trim() })); } catch (e) { box.replaceChildren(h("span", { class: "bad-text" }, e.message)); }
+  };
+  q.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); ask(); } });
+  let topics = [];
+  try { topics = (await api("/api/help")).topics; } catch { /* the box still works */ }
+  dialog("Help", [
+    h("p", { class: "soft small", style: "margin:0" }, "Ask in your own words. You get short steps and a button to the right page."),
+    h("div", { class: "row-btns", style: "justify-content:flex-start" }, q, btn("Ask", ask, "primary")),
+    box,
+    h("div", { class: "help-topics" }, ...topics.map((t) => h("a", { href: "#", class: "pill", onclick: (e) => { e.preventDefault(); q.value = t.title; ask(); } }, t.title))),
+    team,
+  ], null);
+  q.focus();
+  if (first) ask();
+}
+
 // ---------------------------------------------------------------- start
 
+$("help").addEventListener("click", () => helpDialog());
 $("logout").addEventListener("click", async () => { try { await api("/auth/logout", "POST"); } finally { location.href = "/login"; } });
 $("password").addEventListener("click", () => dialog(S.me.user.has_password ? "Change password" : "Set a password", [
   S.me.user.has_password ? field("Current password", input("current", "", { type: "password", required: true })) : null,

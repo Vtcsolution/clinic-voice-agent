@@ -1114,3 +1114,26 @@ def send_receipt(booking_id: int, me: Me = Depends(member), db: Session = Depend
         raise HTTPException(status_code=409, detail="No WhatsApp, chat or email for this customer. Open the receipt and share the link yourself.")
     crm.log(db, c.id, contact.id, "note", f"The {word} was sent ({told}).", me.user.id)
     return {"ok": True, "told": told}
+
+
+# ------------------------------------------------------------------ the Help box
+
+help_ai = Limiter(30, 60 * 60)   # ready answers are free and unlimited; questions the AI answers, 30 an hour per business
+
+
+class HelpIn(BaseModel):
+    question: str = Field(min_length=2, max_length=400)
+
+
+@router.get("/help")
+def help_topics(me: Me = Depends(member)) -> dict:
+    from .. import help as guide
+
+    return {"topics": guide.topics()}
+
+
+@router.post("/help")
+def ask_help(body: HelpIn, me: Me = Depends(member)) -> dict:
+    from .. import help as guide
+
+    return guide.answer(me.company, body.question, use_ai=help_ai.ok(str(me.company.id)))

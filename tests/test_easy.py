@@ -88,3 +88,21 @@ def test_every_script_file_is_valid(tmp_path):
         copy.write_bytes(src.read_bytes())
         out = subprocess.run([node, "--check", str(copy)], capture_output=True, text=True)
         assert out.returncode == 0, f"{src.name}: {out.stderr[:400]}"
+
+
+def test_help_answers_how_do_i_questions_with_steps_and_the_right_page(admin, monkeypatch):
+    from app import llm
+
+    owner = owner_client(make_company(admin, demo=False, email="help@biz.test")["link"])
+    topics = owner.get("/api/help").json()["topics"]
+    assert len(topics) > 20 and all(t["link"].startswith("#") for t in topics)
+    a = owner.post("/api/help", json={"question": "how do i connect whatsapp?"}).json()
+    assert a["from"] == "guide" and a["title"] == "Connect WhatsApp" and a["link"] == "#connect/whatsapp" and len(a["steps"]) >= 3
+    a = owner.post("/api/help", json={"question": "I want to post on Instagram every week"}).json()
+    assert a["link"].startswith("#social")
+    # nothing fits: the AI answers from the guide only; without the AI, our team helps
+    monkeypatch.setattr(llm, "ask", lambda c, system, prompt, max_tokens=300: "1. Open Plan (#plan).")
+    a = owner.post("/api/help", json={"question": "zzqx blorf"}).json()
+    assert a["from"] == "ai" and a["link"] == "#plan"
+    monkeypatch.setattr(llm, "ask", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no key")))
+    assert owner.post("/api/help", json={"question": "zzqx blorf"}).json()["from"] == "none"
